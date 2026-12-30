@@ -30,27 +30,47 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var destination by mutableStateOf<Uri?>(null)
+    private var sources by mutableStateOf<List<Uri>>(emptyList())
+    private var status by mutableStateOf("请选择备份目录和文件。")
+    private var busy by mutableStateOf(false)
+    private var progress by mutableStateOf(0 to 0)
+
     private val categories = linkedMapOf(
-        "照片与视频" to "通过系统媒体库授权访问",
-        "文件与文档" to "由系统文件选择器选择目录",
-        "联系人" to "需要单独授权联系人访问",
+        "照片与视频" to "可通过系统文件选择器选择媒体文件",
+        "文件与文档" to "选择需要备份的文件",
+        "联系人" to "后续版本接入联系人导出",
         "通话记录" to "受系统权限与默认拨号器角色限制",
         "短信" to "受默认短信应用角色与系统限制",
-        "App 安装包" to "仅备份可访问的 APK 与应用清单"
+        "App 安装包" to "后续版本接入 APK 与应用清单"
     )
     private val selected = mutableStateMapOf<String, Boolean>().apply {
         categories.keys.forEach { put(it, it == "照片与视频" || it == "文件与文档") }
     }
+
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             contentResolver.takePersistableUriPermission(
                 uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
             destination = uri
+            status = "备份目录已授权。"
         }
+    }
+    private val sourcePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        sources = uris
+        uris.forEach { uri ->
+            runCatching {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        status = "已选择 ${uris.size} 个文件。"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,10 +82,46 @@ class MainActivity : ComponentActivity() {
                         categories = categories,
                         selected = selected,
                         destination = destination,
+                        sourceCount = sources.size,
+                        status = status,
+                        busy = busy,
+                        progress = progress,
                         onToggle = { key, value -> selected[key] = value },
-                        onChooseFolder = { folderPicker.launch(null) }
+                        onChooseFolder = { folderPicker.launch(null) },
+                        onChooseFiles = { sourcePicker.launch(arrayOf("*/*")) },
+                        onBackup = { startBackup() }
                     )
                 }
+            }
+        }
+    }
+
+    private fun startBackup() {
+        val target = destination
+        if (target == null) {
+            status = "请先选择备份目录。"
+            return
+        }
+        if (sources.isEmpty()) {
+            status = "请先选择要备份的文件。"
+            return
+        }
+        if (busy) return
+        busy = true
+        progress = 0 to sources.size
+        status = "正在创建本地备份……"
+        lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    BackupEngine.createArchive(contentResolver, target, sources) { done, total ->
+                        runOnUiThread { progress = done to total }
+                    }
+                }
+                status = "备份完成：${result.archiveName}；${result.fileCount} 个文件，${result.totalBytes} 字节。"
+            } catch (error: Exception) {
+                status = "备份失败：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                busy = false
             }
         }
     }
@@ -76,8 +132,14 @@ private fun HomeScreen(
     categories: Map<String, String>,
     selected: Map<String, Boolean>,
     destination: Uri?,
+    sourceCount: Int,
+    status: String,
+    busy: Boolean,
+    progress: Pair<Int, Int>,
     onToggle: (String, Boolean) -> Unit,
-    onChooseFolder: () -> Unit
+    onChooseFolder: () -> Unit,
+    onChooseFiles: () -> Unit,
+    onBackup: () -> Unit
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -102,14 +164,28 @@ private fun HomeScreen(
         }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
+                Text("备份来源", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(8.dp))
+                Text("已选择 $sourceCount 个文件")
+                Button(onClick = onChooseFiles, enabled = !busy) { Text("选择文件 / 照片 / 视频") }
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
                 Text("备份位置", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(8.dp))
                 Text(destination?.lastPathSegment ?: "尚未选择备份目录")
-                Button(onClick = onChooseFolder) { Text("选择本地目录 / SD 卡 / USB OTG") }
+                Button(onClick = onChooseFolder, enabled = !busy) { Text("选择本地目录 / SD 卡 / USB OTG") }
             }
         }
+        Button(onClick = onBackup, enabled = !busy && destination != null && sourceCount > 0,
+            modifier = Modifier.fillMaxWidth()) {
+            Text(if (busy) "正在备份……" else "开始本地备份")
+        }
+        if (busy) Text("处理进度：${progress.first} / ${progress.second}")
+        Text(status, style = MaterialTheme.typography.bodyMedium)
         Text(
-            "当前为开发预览：分类选择与目录授权界面已搭建，实际数据导出、增量备份和恢复功能尚未接入。",
+            "当前版本已支持将用户选择的文件打包为 ZIP，并生成含 SHA-256 的清单。联系人、通话记录、短信、APK 及恢复功能仍在开发中。",
             style = MaterialTheme.typography.bodySmall
         )
     }
