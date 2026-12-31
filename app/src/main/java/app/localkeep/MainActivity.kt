@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    BackupEngine.createArchive(contentResolver, target, selectedSources) { done, total ->
+                    BackupEngine.createArchive(this@MainActivity, target, selectedSources) { done, total ->
                         runOnUiThread { progress = done to total }
                     }
                 }
