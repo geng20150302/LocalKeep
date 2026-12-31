@@ -330,7 +330,7 @@ private fun HomeScreen(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("备份恢复", style = MaterialTheme.typography.titleLarge)
-                Button(onClick = { verifyPicker.launch(arrayOf("*/*")) }, enabled = !busy) {
+                Button(onClick = { archivePicker.launch(arrayOf("*/*")) }, enabled = !busy) {
                     Text("选择 ZIP 并预览恢复内容")
                 }
                 Text("已预览 ${archivePreview.size} 个文件")
