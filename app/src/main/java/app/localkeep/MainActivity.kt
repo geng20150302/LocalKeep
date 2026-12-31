@@ -533,7 +533,8 @@ class MainActivity : ComponentActivity() {
                         onDetailedProgress = { done, total, bytes, totalBytes, packageName, fileName ->
                             runOnUiThread {
                                 progress = done to total
-                                progressDetail = "$packageName · $fileName · ${bytes / (1024L * 1024L)} / ${totalBytes / (1024L * 1024L)} MB"
+                                val appLabel = preview.items.firstOrNull { it.packageName == packageName }?.appLabel ?: "未知应用"
+                                progressDetail = "$appLabel · $fileName · ${bytes / (1024L * 1024L)} / ${totalBytes / (1024L * 1024L)} MB"
                             }
                         }
                     )
@@ -567,7 +568,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         busy = true
-        status = "正在校验并提交 $packageName 的整组 APK……"
+        val appLabel = apkPreview?.items?.firstOrNull { it.packageName == packageName }?.appLabel ?: "所选应用"
+        status = "正在校验并提交「$appLabel」的整组 APK……"
         LocalLogStore.record(this, "apk_install_started", "package=$packageName")
         lifecycleScope.launch {
             try {
@@ -575,7 +577,7 @@ class MainActivity : ComponentActivity() {
                     AppInstallEngine.installApp(this@MainActivity, archive, packageName)
                 }
                 LocalLogStore.record(this@MainActivity, "apk_install_session_submitted", "package=$packageName")
-                status = "已将 $packageName 的 base APK 与 split APK 作为同一安装会话提交给 Android；请按系统提示确认。"
+                status = "已将「$appLabel」的 base APK 与 split APK 作为同一安装会话提交给 Android；请按系统提示确认。"
             } catch (error: Exception) {
                 LocalLogStore.record(this@MainActivity, "apk_install_submit_failed", error.message.orEmpty())
                 status = "提交安装失败：${error.message ?: error.javaClass.simpleName}"
@@ -765,9 +767,7 @@ private fun HomeScreen(
     val filteredApps = remember(availableApps, apkSearch) {
         val query = apkSearch.trim().lowercase()
         if (query.isEmpty()) availableApps
-        else availableApps.filter {
-            it.label.lowercase().contains(query) || it.packageName.lowercase().contains(query)
-        }
+        else availableApps.filter { it.label.lowercase().contains(query) }
     }
     Column(Modifier.fillMaxSize()) {
         if (busy || progressLabel.isNotBlank()) {
@@ -911,7 +911,7 @@ private fun HomeScreen(
                         value = apkSearch,
                         onValueChange = onApkSearchChange,
                         enabled = !busy,
-                        label = { Text("搜索应用名称或包名") },
+                        label = { Text("搜索应用名称") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -937,14 +937,14 @@ private fun HomeScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(app.label, style = MaterialTheme.typography.bodyLarge)
                                 Text(
-                                    "${app.packageName} · ${app.versionName} · ${app.apkCount} 个 APK",
+                                    "版本 ${app.versionName.ifBlank { "未知" }} · ${app.apkCount} 个安装包文件",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
                         }
                     }
                     if (filteredApps.size > 100) {
-                        Text("当前筛选结果共 ${filteredApps.size} 个，仅显示前 100 个；可继续输入名称或包名缩小范围。", style = MaterialTheme.typography.bodySmall)
+                        Text("当前筛选结果共 ${filteredApps.size} 个，仅显示前 100 个；可继续输入应用名称缩小范围。", style = MaterialTheme.typography.bodySmall)
                     }
                     Button(
                         onClick = onBackupApps,
@@ -958,7 +958,7 @@ private fun HomeScreen(
                 if (apkPreview != null) {
                     Text("校验通过：${apkPreview.apps} 个应用，${apkPreview.apkFiles} 个 APK，${apkPreview.totalBytes} 字节。")
                     apkPreview.items.take(6).forEach { item ->
-                        Text("${item.appLabel} · ${item.packageName} · ${item.fileName}", style = MaterialTheme.typography.bodySmall)
+                        Text("${item.appLabel} · ${item.fileName}", style = MaterialTheme.typography.bodySmall)
                     }
                     Text("按应用整组安装（需要系统确认）", style = MaterialTheme.typography.titleSmall)
                     apkGroups.take(if (showAllApkInstallGroups) apkGroups.size else 20).forEach { (packageName, appItems) ->
