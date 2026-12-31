@@ -103,6 +103,12 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri -> if (uri != null) enqueueAppBackup(uri, pendingApkPackages) }
 
+    private val resumableApkBackupFolderPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) enqueueResumableAppBackup(uri, pendingApkPackages)
+    }
+
     private val diagnosticLogPicker = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
     ) { uri -> if (uri != null) exportDiagnosticLogs(uri) }
@@ -347,7 +353,40 @@ class MainActivity : ComponentActivity() {
             return
         }
         pendingApkPackages = selectedAppPackages.toSet()
-        appBackupPicker.launch("LocalKeep-Selected-Apps.zip")
+        resumableApkBackupFolderPicker.launch(null)
+    }
+
+    private fun enqueueResumableAppBackup(treeUri: Uri, selectedPackages: Set<String>) {
+        if (selectedPackages.isEmpty()) {
+            status = "没有选择要备份的应用。"
+            return
+        }
+        val jobId = java.util.UUID.randomUUID().toString()
+        val granted = runCatching {
+            contentResolver.takePersistableUriPermission(
+                treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }.isSuccess
+        if (!granted) {
+            status = "系统未授予目录长期读写权限，请重新选择可授权的备份目录。"
+            return
+        }
+        val request = OneTimeWorkRequestBuilder<AppBackupWorker>()
+            .setInputData(workDataOf(
+                AppBackupWorker.KEY_DESTINATION to treeUri.toString(),
+                AppBackupWorker.KEY_PACKAGES to selectedPackages.toTypedArray(),
+                AppBackupWorker.KEY_JOB_ID to jobId
+            ))
+            .addTag(AppBackupWorker.WORK_TAG)
+            .build()
+        WorkManager.getInstance(this).enqueueUniqueWork(
+            AppBackupWorker.UNIQUE_WORK_NAME, ExistingWorkPolicy.KEEP, request
+        )
+        busy = true
+        progress = 0 to selectedPackages.size
+        status = "已创建可续传 APK 备份任务；目标目录：${treeUri.lastPathSegment ?: "已选择目录"}。"
+        LocalLogStore.record(this, "apk_resumable_export_enqueued",
+            "job_id=$jobId;selected_apps=${selectedPackages.size}")
     }
 
     private fun enqueueAppBackup(uri: Uri, selectedPackages: Set<String>) {
@@ -806,11 +845,11 @@ private fun HomeScreen(
                         onClick = onBackupApps,
                         enabled = !busy && selectedAppPackages.isNotEmpty(),
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("导出所选应用 APK（${selectedAppPackages.size}）") }
+                    ) { Text("备份所选应用到目录（${selectedAppPackages.size}）") }
                 } else {
                     Text("尚未加载应用列表；不会默认选择或备份全部应用。", style = MaterialTheme.typography.bodySmall)
                 }
-                Button(onClick = onChooseApkArchive, enabled = !busy) { Text("选择 APK 备份 ZIP 并校验") }
+                Button(onClick = onChooseApkArchive, enabled = !busy) { Text("选择旧版 APK ZIP 并校验") }
                 if (apkPreview != null) {
                     Text("校验通过：${apkPreview.apps} 个应用，${apkPreview.apkFiles} 个 APK，${apkPreview.totalBytes} 字节。")
                     apkPreview.items.take(6).forEach { item ->
