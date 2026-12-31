@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.zip.ZipInputStream
+import java.util.concurrent.CancellationException
 
 /**
  * Validates LocalKeep APK archives and restores their APK files to a user-selected folder.
@@ -194,6 +195,7 @@ object AppArchiveEngine {
             return RestoreResult(checked.apps, restored, bytesTotal)
         } catch (failure: Exception) {
             created.asReversed().forEach { runCatching { it.delete() } }
+            if (failure is CancellationException) throw failure
             throw IllegalStateException("APK 恢复失败，已尝试清理本次创建的文件：${failure.message}", failure)
         }
     }
