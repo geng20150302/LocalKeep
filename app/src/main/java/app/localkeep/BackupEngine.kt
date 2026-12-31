@@ -14,6 +14,9 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 object BackupEngine {
+    private const val MAX_MANIFEST_BYTES = 2 * 1024 * 1024
+    private const val MAX_FILES = 10_000
+
     data class Result(val archiveName: String, val fileCount: Int, val totalBytes: Long)
     data class VerificationResult(val valid: Boolean, val checkedFiles: Int, val totalBytes: Long, val errors: List<String>)
 
@@ -24,6 +27,7 @@ object BackupEngine {
         onProgress: (Int, Int) -> Unit
     ): Result {
         require(sources.isNotEmpty()) { "请先选择要备份的文件" }
+        require(sources.size <= MAX_FILES) { "单次备份文件数量超过安全上限" }
         val resolver = context.contentResolver
         val folder = DocumentFile.fromTreeUri(context, destination)
             ?: error("无法访问备份目录")
@@ -64,8 +68,7 @@ object BackupEngine {
                         val mime = resolver.getType(uri) ?: "application/octet-stream"
                         val encodedMime = Base64.getEncoder().encodeToString(mime.toByteArray(Charsets.UTF_8))
                         records.append(listOf(entryName, encodedName, encodedMime, size.toString(),
-                            digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }).joinToString("\t"))
-                            .append('\n')
+                            digest.digest().toHex()).joinToString("\t")).append('\n')
                         onProgress(index + 1, sources.size)
                     }
                     zip.putNextEntry(ZipEntry("manifest.tsv"))
@@ -79,7 +82,6 @@ object BackupEngine {
             throw failure
         }
     }
-
 
     fun verifyArchive(context: Context, archive: Uri): VerificationResult {
         val resolver = context.contentResolver
@@ -95,19 +97,14 @@ object BackupEngine {
                 }
                 if (entry.name == "manifest.tsv") {
                     if (manifestText != null) error("备份中存在重复清单")
-                    val bytes = ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val count = zip.read(buffer)
-                        if (count < 0) break
-                        if (bytes.size() + count > 2 * 1024 * 1024) error("备份清单超过安全大小限制")
-                        bytes.write(buffer, 0, count)
-                    }
-                    manifestText = bytes.toString("UTF-8")
+                    val bytes = readBoundedEntry(zip, MAX_MANIFEST_BYTES)
+                    manifestText = bytes.toString(Charsets.UTF_8)
                 } else {
-                    if (!entry.name.startsWith("files/") || entry.name.contains("..") || payloads.containsKey(entry.name)) {
+                    if (!entry.name.startsWith("files/") || entry.name.contains("..") ||
+                        entry.name.contains('\\') || payloads.containsKey(entry.name)) {
                         error("备份包含非法或重复条目：${entry.name}")
                     }
+                    if (payloads.size >= MAX_FILES) error("备份文件数量超过安全上限")
                     val digest = MessageDigest.getInstance("SHA-256")
                     var size = 0L
                     val buffer = ByteArray(64 * 1024)
@@ -115,10 +112,9 @@ object BackupEngine {
                         val count = zip.read(buffer)
                         if (count < 0) break
                         digest.update(buffer, 0, count)
-                        size += count
+                        size = Math.addExact(size, count.toLong())
                     }
-                    val hash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                    payloads[entry.name] = size to hash
+                    payloads[entry.name] = size to digest.digest().toHex()
                 }
                 zip.closeEntry()
             }
@@ -126,6 +122,9 @@ object BackupEngine {
 
         val manifest = manifestText ?: return VerificationResult(false, 0, 0, listOf("缺少 manifest.tsv"))
         val lines = manifest.lineSequence().filter { it.isNotBlank() }.toList()
+        if (lines.size - 1 > MAX_FILES) {
+            return VerificationResult(false, 0, 0, listOf("清单文件数量超过安全上限"))
+        }
         if (lines.firstOrNull() != "LocalKeep-Manifest\t1") {
             return VerificationResult(false, 0, 0, listOf("清单格式或版本不受支持"))
         }
@@ -141,17 +140,18 @@ object BackupEngine {
                 return@forEachIndexed
             }
             val name = fields[0]
-            if (!name.startsWith("files/") || name.contains("..") || !declared.add(name)) {
+            if (!name.startsWith("files/") || name.contains("..") || name.contains('\\') || !declared.add(name)) {
                 errors += "清单存在非法或重复条目：$name"
                 return@forEachIndexed
             }
             val expectedSize = fields[3].toLongOrNull()
             val actual = payloads[name]
-            if (expectedSize == null || actual == null) {
+            if (expectedSize == null || expectedSize < 0 || actual == null) {
                 errors += "文件缺失或大小无效：$name"
                 return@forEachIndexed
             }
-            if (expectedSize != actual.first || !fields[4].equals(actual.second, ignoreCase = true)) {
+            if (!fields[4].matches(Regex("[0-9a-fA-F]{64}")) ||
+                expectedSize != actual.first || !fields[4].equals(actual.second, ignoreCase = true)) {
                 errors += "文件校验失败：$name"
                 return@forEachIndexed
             }
@@ -163,14 +163,19 @@ object BackupEngine {
                 return@forEachIndexed
             }
             checked++
-            total += actual.first
+            total = Math.addExact(total, actual.first)
         }
         if (declared.size != payloads.size) errors += "清单与压缩包中的文件数量不一致"
         return VerificationResult(errors.isEmpty(), checked, total, errors)
     }
 
-
-    data class ArchiveItem(val entryName: String, val fileName: String, val mimeType: String, val size: Long)
+    data class ArchiveItem(
+        val entryName: String,
+        val fileName: String,
+        val mimeType: String,
+        val size: Long,
+        val sha256: String
+    )
     data class RestoreResult(val restoredFiles: Int, val totalBytes: Long, val renamedFiles: Int)
 
     fun previewArchive(context: Context, archive: Uri): List<ArchiveItem> {
@@ -186,15 +191,7 @@ object BackupEngine {
                     val entry = zip.nextEntry ?: break
                     if (entry.name == "manifest.tsv") {
                         require(found == null) { "备份中存在重复清单" }
-                        val bytes = ByteArrayOutputStream()
-                        val buffer = ByteArray(8192)
-                        while (true) {
-                            val count = zip.read(buffer)
-                            if (count < 0) break
-                            require(bytes.size() + count <= 2 * 1024 * 1024) { "备份清单超过安全大小限制" }
-                            bytes.write(buffer, 0, count)
-                        }
-                        found = bytes.toString("UTF-8")
+                        found = readBoundedEntry(zip, MAX_MANIFEST_BYTES).toString(Charsets.UTF_8)
                     }
                     zip.closeEntry()
                 }
@@ -233,15 +230,22 @@ object BackupEngine {
                                 ?: error("无法创建恢复文件：$outputName")
                             created += output
                             try {
+                                val digest = MessageDigest.getInstance("SHA-256")
+                                var written = 0L
                                 resolver.openOutputStream(output.uri, "w")?.use { target ->
                                     val buffer = ByteArray(64 * 1024)
                                     while (true) {
                                         val count = zip.read(buffer)
                                         if (count < 0) break
                                         target.write(buffer, 0, count)
-                                        totalBytes += count
+                                        digest.update(buffer, 0, count)
+                                        written = Math.addExact(written, count.toLong())
                                     }
                                 } ?: error("无法写入恢复文件：$outputName")
+                                require(written == item.size && digest.digest().toHex() == item.sha256) {
+                                    "恢复过程中备份内容发生变化或校验失败：$outputName"
+                                }
+                                totalBytes = Math.addExact(totalBytes, written)
                             } catch (failure: Exception) {
                                 output.delete()
                                 created.remove(output)
@@ -263,19 +267,39 @@ object BackupEngine {
 
     private fun parseManifest(text: String): List<ArchiveItem> {
         val lines = text.lineSequence().filter { it.isNotBlank() }.toList()
+        require(lines.size - 1 <= MAX_FILES) { "清单文件数量超过安全上限" }
         require(lines.firstOrNull() == "LocalKeep-Manifest\t1") { "清单格式或版本不受支持" }
         return lines.drop(1).mapIndexed { index, line ->
             val fields = line.split('\t')
             require(fields.size == 5) { "清单第 ${index + 2} 行格式错误" }
             val entry = fields[0]
-            require(entry.startsWith("files/") && !entry.contains("..")) { "清单包含非法路径" }
+            require(entry.startsWith("files/") && !entry.contains("..") && !entry.contains('\\')) {
+                "清单包含非法路径"
+            }
             val name = String(Base64.getDecoder().decode(fields[1]), Charsets.UTF_8)
             val mime = String(Base64.getDecoder().decode(fields[2]), Charsets.UTF_8)
             val size = fields[3].toLongOrNull() ?: error("清单文件大小无效")
-            require(size >= 0) { "清单文件大小无效" }
-            ArchiveItem(entry, name, mime.ifBlank { "application/octet-stream" }, size)
+            require(size >= 0 && fields[4].matches(Regex("[0-9a-fA-F]{64}"))) { "清单文件大小或 SHA-256 无效" }
+            ArchiveItem(entry, name, mime.ifBlank { "application/octet-stream" }, size, fields[4].lowercase())
+        }.also { items ->
+            require(items.map { it.entryName }.toSet().size == items.size) { "清单存在重复条目" }
         }
     }
+
+    private fun readBoundedEntry(zip: ZipInputStream, limit: Int): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = zip.read(buffer)
+            if (count < 0) break
+            require(bytes.size() + count <= limit) { "备份清单超过安全大小限制" }
+            bytes.write(buffer, 0, count)
+        }
+        return bytes.toByteArray()
+    }
+
+    private fun ByteArray.toHex(): String =
+        joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     private fun safeRestoreName(value: String): String {
         val cleaned = value.substringAfterLast('/').substringAfterLast('\\')
@@ -296,7 +320,6 @@ object BackupEngine {
         }
         error("目标目录中同名文件过多，无法安全生成新文件名")
     }
-
 
     private fun displayName(resolver: ContentResolver, uri: Uri): String? =
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
