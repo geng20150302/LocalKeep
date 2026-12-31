@@ -202,7 +202,14 @@ class MainActivity : ComponentActivity() {
                         val apps = work.outputData.getInt(AppBackupWorker.KEY_RESULT_APPS, 0)
                         val apks = work.outputData.getInt(AppBackupWorker.KEY_RESULT_APKS, 0)
                         val bytes = work.outputData.getLong(AppBackupWorker.KEY_RESULT_BYTES, 0L)
-                        if (apps > 0) status = "APK 备份完成：$apps 个应用，$apks 个 APK，$bytes 字节。"
+                        val failed = work.outputData.getInt(AppBackupWorker.KEY_RESULT_FAILED, 0)
+                        if (apps > 0 || failed > 0) {
+                            status = if (failed > 0) {
+                                "APK 备份部分完成：成功 $apps 个应用，失败 $failed 个，已保存 $apks 个 APK（处理 $bytes 字节）。可查看诊断日志定位失败项。"
+                            } else {
+                                "APK 备份完成：$apps 个应用，$apks 个 APK，$bytes 字节。"
+                            }
+                        }
                     }
                     WorkInfo.State.FAILED -> {
                         busy = false
