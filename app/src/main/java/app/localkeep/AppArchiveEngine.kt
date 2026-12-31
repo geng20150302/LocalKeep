@@ -127,7 +127,8 @@ object AppArchiveEngine {
         archive: Uri,
         destination: Uri,
         onProgress: (Int, Int) -> Unit,
-        onDetailedProgress: (Int, Int, Long, Long, String, String) -> Unit = { done, total, _, _, _, _ -> onProgress(done, total) }
+        onDetailedProgress: (Int, Int, Long, Long, String, String) -> Unit = { done, total, _, _, _, _ -> onProgress(done, total) },
+        checkCancelled: () -> Unit = {}
     ): RestoreResult {
         val checked = preview(context, archive)
         val root = DocumentFile.fromTreeUri(context, destination) ?: error("无法访问恢复目录")
@@ -148,6 +149,7 @@ object AppArchiveEngine {
             context.contentResolver.openInputStream(archive)?.use { raw ->
                 ZipInputStream(BufferedInputStream(raw)).use { zip ->
                     while (true) {
+                        checkCancelled()
                         val entry = zip.nextEntry ?: break
                         val item = itemsByEntry[entry.name]
                         if (item != null) {
@@ -163,6 +165,7 @@ object AppArchiveEngine {
                             context.contentResolver.openOutputStream(output.uri, "w")?.use { target ->
                                 val buffer = ByteArray(64 * 1024)
                                 while (true) {
+                                    checkCancelled()
                                     val count = zip.read(buffer)
                                     if (count < 0) break
                                     target.write(buffer, 0, count)
