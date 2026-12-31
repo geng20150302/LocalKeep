@@ -74,6 +74,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+
+    private val verifyPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            verifyBackup(uri)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -88,9 +98,33 @@ class MainActivity : ComponentActivity() {
                         progress = progress,
                         onChooseFolder = { folderPicker.launch(null) },
                         onChooseFiles = { sourcePicker.launch(arrayOf("*/*")) },
-                        onBackup = { startBackup() }
+                        onBackup = { startBackup() },
+                        onVerify = { verifyPicker.launch(arrayOf("application/zip", "application/octet-stream")) }
                     )
                 }
+            }
+        }
+    }
+
+
+    private fun verifyBackup(uri: Uri) {
+        if (busy) return
+        busy = true
+        status = "正在校验备份文件……"
+        lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    BackupEngine.verifyArchive(this@MainActivity, uri)
+                }
+                status = if (result.valid) {
+                    "校验通过：${result.checkedFiles} 个文件，${result.totalBytes} 字节，SHA-256 全部匹配。"
+                } else {
+                    "校验未通过：${result.errors.take(3).joinToString("；")}"
+                }
+            } catch (error: Exception) {
+                status = "校验失败：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                busy = false
             }
         }
     }
@@ -144,7 +178,8 @@ private fun HomeScreen(
     progress: Pair<Int, Int>,
     onChooseFolder: () -> Unit,
     onChooseFiles: () -> Unit,
-    onBackup: () -> Unit
+    onBackup: () -> Unit,
+    onVerify: () -> Unit
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -207,6 +242,7 @@ private fun HomeScreen(
         ) {
             Text(if (busy) "正在备份……" else "开始本地备份")
         }
+        Button(onClick = onVerify, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("选择备份 ZIP 并校验完整性") }
         if (busy) Text("处理进度：${progress.first} / ${progress.second}")
         Text(status, style = MaterialTheme.typography.bodyMedium)
         Text(
