@@ -64,7 +64,7 @@ object BackupEngine {
                         val mime = resolver.getType(uri) ?: "application/octet-stream"
                         val encodedMime = Base64.getEncoder().encodeToString(mime.toByteArray(Charsets.UTF_8))
                         records.append(listOf(entryName, encodedName, encodedMime, size.toString(),
-                            digest.digest().joinToString("") { "%02x".format(it) }).joinToString("\t"))
+                            digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }).joinToString("\t"))
                             .append('\n')
                         onProgress(index + 1, sources.size)
                     }
