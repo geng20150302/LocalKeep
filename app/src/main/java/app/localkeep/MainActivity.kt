@@ -3,6 +3,7 @@ package app.localkeep
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -184,7 +185,8 @@ class MainActivity : ComponentActivity() {
                         apkRestoreFolder = apkRestoreFolder,
                         onChooseApkArchive = { if (!busy) apkArchivePicker.launch(arrayOf("application/zip", "*/*")) },
                         onChooseApkRestoreFolder = { if (!busy) apkRestoreFolderPicker.launch(null) },
-                        onRestoreApks = { restoreApks() }
+                        onRestoreApks = { restoreApks() },
+                        onInstallApkApp = { packageName -> installApkApp(packageName) }
                     )
                 }
             }
@@ -305,6 +307,39 @@ class MainActivity : ComponentActivity() {
                 status = "APK 文件恢复完成：${result.apps} 个应用、${result.apkFiles} 个 APK、${result.totalBytes} 字节。请逐个核对后通过系统安装器安装；拆分 APK 必须作为同一应用的一组安装。"
             } catch (error: Exception) {
                 status = "APK 恢复失败：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun installApkApp(packageName: String) {
+        val archive = apkArchive ?: run {
+            status = "请先选择并校验 APK 备份 ZIP。"
+            return
+        }
+        if (busy) return
+        if (!packageManager.canRequestPackageInstalls()) {
+            status = "需要允许本存安装未知应用；请在系统设置中授权后，再点一次安装。"
+            runCatching {
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+                )
+            }.onFailure {
+                status = "无法打开未知应用安装权限设置，请在系统设置中为本存开启允许安装未知应用。"
+            }
+            return
+        }
+        busy = true
+        status = "正在校验并提交 $packageName 的整组 APK……"
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    AppInstallEngine.installApp(this@MainActivity, archive, packageName)
+                }
+                status = "已将 $packageName 的 base APK 与 split APK 作为同一安装会话提交给 Android；请按系统提示确认。"
+            } catch (error: Exception) {
+                status = "提交安装失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 busy = false
             }
@@ -445,7 +480,8 @@ private fun HomeScreen(
     apkRestoreFolder: Uri?,
     onChooseApkArchive: () -> Unit,
     onChooseApkRestoreFolder: () -> Unit,
-    onRestoreApks: () -> Unit
+    onRestoreApks: () -> Unit,
+    onInstallApkApp: (String) -> Unit
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -498,6 +534,18 @@ private fun HomeScreen(
                     Text("校验通过：${apkPreview.apps} 个应用，${apkPreview.apkFiles} 个 APK，${apkPreview.totalBytes} 字节。")
                     apkPreview.items.take(6).forEach { item ->
                         Text("${item.appLabel} · ${item.packageName} · ${item.fileName}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("按应用整组安装（需要系统确认）", style = MaterialTheme.typography.titleSmall)
+                    apkPreview.items.map { it.packageName }.distinct().forEach { packageName ->
+                        val appItems = apkPreview.items.filter { it.packageName == packageName }
+                        val label = appItems.firstOrNull()?.appLabel ?: packageName
+                        Button(
+                            onClick = { onInstallApkApp(packageName) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("安装 $label（${appItems.size} 个 APK）")
+                        }
                     }
                     if (apkPreview.items.size > 6) Text("还有 ${apkPreview.items.size - 6} 个 APK 文件……", style = MaterialTheme.typography.bodySmall)
                     Text(apkRestoreFolder?.lastPathSegment ?: "尚未选择 APK 恢复目录")
