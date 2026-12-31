@@ -11,7 +11,7 @@ import java.util.Locale
 /** User-initiated vCard 3.0 export/import. */
 object ContactsBackupEngine {
     data class ExportResult(val contacts: Int, val bytes: Long)
-    data class ImportResult(val imported: Int, val skippedDuplicates: Int)
+    data class ImportResult(val imported: Int, val skippedDuplicates: Int, val failed: Int)
 
     private const val MAX_VCARD_BYTES = 32L * 1024 * 1024
     private const val MAX_CONTACTS = 50_000
@@ -89,7 +89,10 @@ object ContactsBackupEngine {
                 require(total <= MAX_VCARD_BYTES) { "联系人备份超过 32 MB 安全上限" }
                 output.write(buffer, 0, read)
             }
-            output.toString(Charsets.UTF_8.name())
+            val decoder = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            decoder.decode(java.nio.ByteBuffer.wrap(output.toByteArray())).toString()
         } ?: error("无法读取联系人备份文件")
         val cards = parseCards(raw)
         require(cards.isNotEmpty()) { "文件中没有可导入的联系人" }
@@ -98,6 +101,7 @@ object ContactsBackupEngine {
         val known = existingKeys(resolver)
         var imported = 0
         var skipped = 0
+        var failed = 0
         cards.forEach { card ->
             val keys = (card.phones.map { "p:" + normalize(it) } +
                 card.emails.map { "e:" + it.trim().lowercase(Locale.ROOT) })
@@ -111,11 +115,17 @@ object ContactsBackupEngine {
                 skipped++
                 return@forEach
             }
-            resolver.applyBatch(ContactsContract.AUTHORITY, operations)
-            known.addAll(keys)
-            imported++
+            try {
+                resolver.applyBatch(ContactsContract.AUTHORITY, operations)
+                known.addAll(keys)
+                imported++
+            } catch (_: Exception) {
+                // Each contact is its own provider batch: report individual failures
+                // without claiming that the whole file was imported successfully.
+                failed++
+            }
         }
-        return ImportResult(imported, skipped)
+        return ImportResult(imported, skipped, failed)
     }
 
     private data class VCard(
