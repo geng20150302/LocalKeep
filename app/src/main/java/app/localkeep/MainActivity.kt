@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.os.Build
 import java.net.HttpURLConnection
 import java.net.URL
+import java.io.File
+import java.util.UUID
 import org.json.JSONObject
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -364,20 +366,31 @@ class MainActivity : ComponentActivity() {
                 uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
         }
-        val request = OneTimeWorkRequestBuilder<AppBackupWorker>()
-            .setInputData(
-                workDataOf(
-                    AppBackupWorker.KEY_DESTINATION to uri.toString(),
-                    AppBackupWorker.KEY_PACKAGES to selectedPackages.toTypedArray()
+        // WorkManager Data is limited to 10 KB. Keep large selections in an
+        // app-private file and pass only its short path to the worker.
+        val packageFile = File(filesDir, "apk-backup-${UUID.randomUUID()}.packages")
+        try {
+            packageFile.writeText(selectedPackages.sorted().joinToString("\n"), Charsets.UTF_8)
+            val request = OneTimeWorkRequestBuilder<AppBackupWorker>()
+                .setInputData(
+                    workDataOf(
+                        AppBackupWorker.KEY_DESTINATION to uri.toString(),
+                        AppBackupWorker.KEY_PACKAGES_FILE to packageFile.absolutePath
+                    )
                 )
+                .addTag(AppBackupWorker.WORK_TAG)
+                .build()
+            WorkManager.getInstance(this).enqueueUniqueWork(
+                AppBackupWorker.UNIQUE_WORK_NAME,
+                ExistingWorkPolicy.KEEP,
+                request
             )
-            .addTag(AppBackupWorker.WORK_TAG)
-            .build()
-        WorkManager.getInstance(this).enqueueUniqueWork(
-            AppBackupWorker.UNIQUE_WORK_NAME,
-            ExistingWorkPolicy.KEEP,
-            request
-        )
+        } catch (error: Exception) {
+            packageFile.delete()
+            status = "无法创建 APK 备份任务：${error.message ?: error.javaClass.simpleName}"
+            LocalLogStore.record(this, "apk_export_enqueue_failed", error.message.orEmpty())
+            return
+        }
         busy = true
         progress = 0 to selectedPackages.size
         status = "APK 备份任务已交给后台任务管理器；可离开此页面，通知栏会显示进度。"
