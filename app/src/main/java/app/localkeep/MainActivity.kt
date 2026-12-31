@@ -39,6 +39,9 @@ class MainActivity : ComponentActivity() {
     private var restoreDestination by mutableStateOf<Uri?>(null)
     private var archiveToRestore by mutableStateOf<Uri?>(null)
     private var archivePreview by mutableStateOf<List<BackupEngine.ArchiveItem>>(emptyList())
+    private var apkArchive by mutableStateOf<Uri?>(null)
+    private var apkRestoreFolder by mutableStateOf<Uri?>(null)
+    private var apkPreview by mutableStateOf<AppArchiveEngine.Preview?>(null)
     private var sources by mutableStateOf<List<Uri>>(emptyList())
     private var status by mutableStateOf("请选择备份目录和文件。")
     private var busy by mutableStateOf(false)
@@ -76,6 +79,17 @@ class MainActivity : ComponentActivity() {
     private val appBackupPicker = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri -> if (uri != null) exportApps(uri) }
+
+    private val apkArchivePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) previewApkArchive(uri)
+    }
+
+    private val apkRestoreFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            apkRestoreFolder = uri
+            status = "APK 恢复目录已选择。"
+        }
+    }
 
     private val categories = listOf(
         BackupCategory("文件、照片与视频", "现在可通过系统选择器选择并打包备份。", true),
@@ -165,7 +179,12 @@ class MainActivity : ComponentActivity() {
                         onRestore = { startRestore() },
                         onExportContacts = { requestContactsAccess("export") },
                         onImportContacts = { requestContactsAccess("import") },
-                        onBackupApps = { if (!busy) appBackupPicker.launch("LocalKeep-Apps.zip") }
+                        onBackupApps = { if (!busy) appBackupPicker.launch("LocalKeep-Apps.zip") },
+                        apkPreview = apkPreview,
+                        apkRestoreFolder = apkRestoreFolder,
+                        onChooseApkArchive = { if (!busy) apkArchivePicker.launch(arrayOf("application/zip", "*/*")) },
+                        onChooseApkRestoreFolder = { if (!busy) apkRestoreFolderPicker.launch(null) },
+                        onRestoreApks = { restoreApks() }
                     )
                 }
             }
@@ -234,6 +253,55 @@ class MainActivity : ComponentActivity() {
                 status = "APK 备份完成：${result.appCount} 个应用，${result.apkCount} 个 APK，${result.totalBytes} 字节。安装时需逐个由系统确认；不含应用私有数据。"
             } catch (error: Exception) {
                 status = "APK 备份失败：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun previewApkArchive(uri: Uri) {
+        if (busy) return
+        busy = true
+        status = "正在校验 APK 备份包……"
+        lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    AppArchiveEngine.preview(this@MainActivity, uri)
+                }
+                apkArchive = uri
+                apkPreview = result
+                status = "APK 备份校验通过：${result.apps} 个应用、${result.apkFiles} 个 APK、${result.totalBytes} 字节。"
+            } catch (error: Exception) {
+                apkArchive = null
+                apkPreview = null
+                status = "APK 备份无效：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun restoreApks() {
+        val archive = apkArchive ?: return
+        val target = apkRestoreFolder ?: run {
+            status = "请先选择 APK 恢复目录。"
+            return
+        }
+        if (busy) return
+        busy = true
+        val preview = apkPreview ?: return
+        progress = 0 to preview.apkFiles
+        status = "正在恢复并重新校验 APK 文件……"
+        lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    AppArchiveEngine.restore(this@MainActivity, archive, target) { done, total ->
+                        runOnUiThread { progress = done to total }
+                    }
+                }
+                status = "APK 文件恢复完成：${result.apps} 个应用、${result.apkFiles} 个 APK、${result.totalBytes} 字节。请逐个核对后通过系统安装器安装；拆分 APK 必须作为同一应用的一组安装。"
+            } catch (error: Exception) {
+                status = "APK 恢复失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 busy = false
             }
@@ -369,7 +437,12 @@ private fun HomeScreen(
     onRestore: () -> Unit,
     onExportContacts: () -> Unit,
     onImportContacts: () -> Unit,
-    onBackupApps: () -> Unit
+    onBackupApps: () -> Unit,
+    apkPreview: AppArchiveEngine.Preview?,
+    apkRestoreFolder: Uri?,
+    onChooseApkArchive: () -> Unit,
+    onChooseApkRestoreFolder: () -> Unit,
+    onRestoreApks: () -> Unit
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -417,6 +490,19 @@ private fun HomeScreen(
                 Text("App 安装包备份", style = MaterialTheme.typography.titleLarge)
                 Text("导出可见的第三方启动器应用 APK（含拆分 APK）和版本清单。不会备份应用私有数据、登录状态或系统受保护数据；恢复时需手动安装并由 Android 确认。", style = MaterialTheme.typography.bodySmall)
                 Button(onClick = onBackupApps, enabled = !busy) { Text("导出已安装应用 APK") }
+                Button(onClick = onChooseApkArchive, enabled = !busy) { Text("选择 APK 备份 ZIP 并校验") }
+                if (apkPreview != null) {
+                    Text("校验通过：${apkPreview.apps} 个应用，${apkPreview.apkFiles} 个 APK，${apkPreview.totalBytes} 字节。")
+                    apkPreview.items.take(6).forEach { item ->
+                        Text("${item.appLabel} · ${item.packageName} · ${item.fileName}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (apkPreview.items.size > 6) Text("还有 ${apkPreview.items.size - 6} 个 APK 文件……", style = MaterialTheme.typography.bodySmall)
+                    Text(apkRestoreFolder?.lastPathSegment ?: "尚未选择 APK 恢复目录")
+                    Button(onClick = onChooseApkRestoreFolder, enabled = !busy) { Text("选择 APK 恢复目录") }
+                    Button(onClick = onRestoreApks, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text("恢复 APK 文件（不自动安装）")
+                    }
+                }
             }
         }
 
