@@ -343,6 +343,7 @@ class MainActivity : ComponentActivity() {
                 }
                 status = "诊断日志已导出到你选择的位置；文件只包含本存自身的操作事件，不含系统 logcat。"
             } catch (error: Exception) {
+                LocalLogStore.record(this@MainActivity, "diagnostic_log_export_failed", error.message.orEmpty())
                 status = "诊断日志导出失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 busy = false
@@ -797,7 +798,7 @@ private fun HomeScreen(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("诊断日志", style = MaterialTheme.typography.titleLarge)
-                Text("本存会在本地记录备份、校验、恢复和错误等操作事件。点击导出后可把日志保存并发送给开发者排查。日志不包含联系人内容或文件内容，不上传云端，也不读取系统 logcat。", style = MaterialTheme.typography.bodySmall)
+                Text("本存会在本地记录备份、校验、恢复和错误等操作事件。点击导出后可把日志保存并发送给开发者排查。日志不包含联系人内容或文件内容；可能包含应用包名和错误摘要。不上传云端，也不读取系统 logcat。", style = MaterialTheme.typography.bodySmall)
                 Button(onClick = onExportDiagnosticLogs, enabled = !busy) { Text("收集并导出诊断日志") }
             }
         }
