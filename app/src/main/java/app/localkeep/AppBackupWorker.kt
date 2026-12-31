@@ -52,12 +52,13 @@ class AppBackupWorker(
         setForeground(createForegroundInfo(0, packages.size, "准备读取 APK"))
 
         return withContext(Dispatchers.IO) {
+            val workerContext = kotlinx.coroutines.currentCoroutineContext()
             try {
                 LocalLogStore.record(applicationContext, "apk_export_worker_started",
                     "selected_apps=${packages.size}")
                 val result = AppBackupEngine.exportApks(
-                    applicationContext, destination, packages
-                ) { done, total, packageName, bytes ->
+                    applicationContext, destination, packages,
+                    onProgress = { done, total, packageName, bytes ->
                     setProgressAsync(
                         workDataOf(
                             KEY_DONE to done,
@@ -75,7 +76,9 @@ class AppBackupWorker(
                         "apk_export_progress",
                         "apps_completed=$done/$total;current_package=$packageName;source_bytes_processed=$bytes"
                     )
-                }
+                    },
+                    checkCancelled = { workerContext.ensureActive() }
+                )
                 LocalLogStore.record(
                     applicationContext,
                     "apk_export_succeeded",
