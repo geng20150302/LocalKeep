@@ -126,16 +126,20 @@ object ContactsBackupEngine {
     )
 
     private fun parseCards(text: String): List<VCard> {
-        val unfolded = text.replace("\r\n ", "").replace("\n ", "").replace("\r ", "")
+        val unfolded = text.replace(Regex("\\r\\n[ \\t]|\\n[ \\t]|\\r[ \\t]"), "")
+        var sawCard = false
         val cards = mutableListOf<VCard>()
         var current: VCard? = null
         unfolded.lineSequence().forEach { line ->
             when {
                 line.equals("BEGIN:VCARD", true) -> {
                     require(current == null) { "vCard 嵌套格式无效" }
+                    require(current == null) { "vCard 嵌套格式无效" }
                     current = VCard()
+                    sawCard = true
                 }
                 line.equals("END:VCARD", true) -> {
+                    require(current != null) { "vCard 缺少 BEGIN:VCARD" }
                     current?.let { card ->
                         if (card.formattedName.isBlank()) {
                             card.formattedName = listOf(card.given, card.family).filter { it.isNotBlank() }.joinToString(" ")
@@ -167,6 +171,7 @@ object ContactsBackupEngine {
             }
         }
         require(current == null) { "vCard 缺少 END:VCARD" }
+        require(sawCard) { "文件中没有有效的 BEGIN:VCARD" }
         return cards
     }
 
@@ -226,6 +231,7 @@ object ContactsBackupEngine {
     private fun normalize(value: String): String = value.filter { it.isDigit() }
 
     private fun escape(value: String): String = value.replace("\\", "\\\\")
+        .replace("\r\n", "\n").replace("\r", "\n")
         .replace("\n", "\\n").replace(";", "\\;").replace(",", "\\,")
 
     private fun unescape(value: String): String {
