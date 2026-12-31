@@ -44,6 +44,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.workDataOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -96,7 +101,7 @@ class MainActivity : ComponentActivity() {
 
     private val appBackupPicker = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
-    ) { uri -> if (uri != null) exportApps(uri, pendingApkPackages) }
+    ) { uri -> if (uri != null) enqueueAppBackup(uri, pendingApkPackages) }
 
     private val diagnosticLogPicker = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
@@ -171,6 +176,38 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WorkManager.getInstance(this)
+            .getWorkInfosForUniqueWorkLiveData(AppBackupWorker.UNIQUE_WORK_NAME)
+            .observe(this) { workInfos ->
+                val work = workInfos.firstOrNull() ?: return@observe
+                when (work.state) {
+                    WorkInfo.State.ENQUEUED, WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED -> {
+                        busy = true
+                        val done = work.progress.getInt(AppBackupWorker.KEY_DONE, 0)
+                        val total = work.progress.getInt(AppBackupWorker.KEY_TOTAL, pendingApkPackages.size)
+                        val bytes = work.progress.getLong(AppBackupWorker.KEY_BYTES, 0L)
+                        progress = done to total
+                        status = if (bytes > 0L) {
+                            "后台 APK 备份进行中：$done/$total 个应用，已处理 ${bytes / (1024L * 1024L)} MB。"
+                        } else "后台 APK 备份正在排队或启动……"
+                    }
+                    WorkInfo.State.SUCCEEDED -> {
+                        busy = false
+                        val apps = work.outputData.getInt(AppBackupWorker.KEY_RESULT_APPS, 0)
+                        val apks = work.outputData.getInt(AppBackupWorker.KEY_RESULT_APKS, 0)
+                        val bytes = work.outputData.getLong(AppBackupWorker.KEY_RESULT_BYTES, 0L)
+                        if (apps > 0) status = "APK 备份完成：$apps 个应用，$apks 个 APK，$bytes 字节。"
+                    }
+                    WorkInfo.State.FAILED -> {
+                        busy = false
+                        status = "后台 APK 备份失败：${work.outputData.getString(AppBackupWorker.KEY_ERROR) ?: "请导出诊断日志查看原因"}"
+                    }
+                    WorkInfo.State.CANCELLED -> {
+                        busy = false
+                        status = "后台 APK 备份已取消。"
+                    }
+                }
+            }
         setContent {
             val useDarkColors = isSystemInDarkTheme()
             val colors = if (Build.VERSION.SDK_INT >= 31) {
@@ -313,41 +350,38 @@ class MainActivity : ComponentActivity() {
         appBackupPicker.launch("LocalKeep-Selected-Apps.zip")
     }
 
-    private fun exportApps(uri: Uri, selectedPackages: Set<String>) {
-        if (busy) return
+    private fun enqueueAppBackup(uri: Uri, selectedPackages: Set<String>) {
         if (selectedPackages.isEmpty()) {
             status = "没有选择要备份的应用。"
             return
         }
+        if (selectedPackages.size > 1_000) {
+            status = "所选应用数量超过安全上限。"
+            return
+        }
+        runCatching {
+            contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        val request = OneTimeWorkRequestBuilder<AppBackupWorker>()
+            .setInputData(
+                workDataOf(
+                    AppBackupWorker.KEY_DESTINATION to uri.toString(),
+                    AppBackupWorker.KEY_PACKAGES to selectedPackages.toTypedArray()
+                )
+            )
+            .addTag(AppBackupWorker.WORK_TAG)
+            .build()
+        WorkManager.getInstance(this).enqueueUniqueWork(
+            AppBackupWorker.UNIQUE_WORK_NAME,
+            ExistingWorkPolicy.KEEP,
+            request
+        )
         busy = true
         progress = 0 to selectedPackages.size
-        status = "正在导出所选的 ${selectedPackages.size} 个应用 APK……"
-        LocalLogStore.record(this, "apk_export_started", "selected_apps=${selectedPackages.size}")
-        lifecycleScope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    AppBackupEngine.exportApks(this@MainActivity, uri, selectedPackages) { done, total, packageName, bytes ->
-                        LocalLogStore.record(
-                            this@MainActivity,
-                            "apk_export_progress",
-                            "apps_completed=$done/$total;current_package=$packageName;source_bytes_processed=$bytes"
-                        )
-                        runOnUiThread {
-                            progress = done to total
-                            status = "正在导出 APK：$done/$total 个应用，已处理 ${bytes / (1024L * 1024L)} MB……"
-                        }
-                    }
-                }
-                LocalLogStore.record(this@MainActivity, "apk_export_succeeded",
-                    "apps=${result.appCount};apk_files=${result.apkCount};bytes=${result.totalBytes}")
-                status = "APK 备份完成：所选 ${result.appCount} 个应用，${result.apkCount} 个 APK，${result.totalBytes} 字节。未设置总大小上限；实际受目标存储空间限制。不含应用私有数据。"
-            } catch (error: Exception) {
-                LocalLogStore.record(this@MainActivity, "apk_export_failed", error.message.orEmpty())
-                status = "APK 备份失败：${error.message ?: error.javaClass.simpleName}。可导出诊断日志供排查。"
-            } finally {
-                busy = false
-            }
-        }
+        status = "APK 备份任务已交给后台任务管理器；可离开此页面，通知栏会显示进度。"
+        LocalLogStore.record(this, "apk_export_enqueued", "selected_apps=${selectedPackages.size}")
     }
 
     private fun exportDiagnosticLogs(uri: Uri) {
