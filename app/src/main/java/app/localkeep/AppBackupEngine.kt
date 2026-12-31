@@ -10,6 +10,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -58,7 +59,7 @@ object AppBackupEngine {
         context: Context,
         destination: Uri,
         selectedPackageNames: Set<String>,
-        onProgress: (Int, Int) -> Unit
+        onProgress: (Int, Int, String, Long) -> Unit
     ): Result {
         require(selectedPackageNames.isNotEmpty()) { "请至少选择一个应用" }
         require(selectedPackageNames.size <= MAX_APPS) { "所选应用数量超过安全上限" }
@@ -78,6 +79,8 @@ object AppBackupEngine {
         try {
             val raw = resolver.openOutputStream(destination, "w") ?: error("无法创建 APK 备份文件")
             ZipOutputStream(raw.buffered()).use { zip ->
+                // APK payloads are already compressed ZIP data; favor throughput over recompression CPU.
+                zip.setLevel(Deflater.BEST_SPEED)
                 apps.forEachIndexed { index, app ->
                     val packageName = app.packageName
                     require(packageName.matches(Regex("[A-Za-z0-9_.]+"))) { "应用包名格式无效" }
@@ -96,6 +99,7 @@ object AppBackupEngine {
                         val entryName = "apps/$packageName/$suffix"
                         val digest = MessageDigest.getInstance("SHA-256")
                         var entryBytes = 0L
+                        var lastProgressBytes = totalBytes
                         zip.putNextEntry(ZipEntry(entryName))
                         FileInputStream(file).buffered().use { input ->
                             val buffer = ByteArray(64 * 1024)
@@ -106,6 +110,11 @@ object AppBackupEngine {
                                 entryBytes = Math.addExact(entryBytes, read.toLong())
                                 zip.write(buffer, 0, read)
                                 digest.update(buffer, 0, read)
+                                if (totalBytes - lastProgressBytes >= 256L * 1024L * 1024L) {
+                                    zip.flush()
+                                    onProgress(index, apps.size, packageName, totalBytes)
+                                    lastProgressBytes = totalBytes
+                                }
                             }
                         }
                         zip.closeEntry()
@@ -116,7 +125,8 @@ object AppBackupEngine {
                             encodedEntry, entryBytes.toString(), digest.digest().toHex()).joinToString("\t")).append('\n')
                         apkCount++
                     }
-                    onProgress(index + 1, apps.size)
+                    zip.flush()
+                    onProgress(index + 1, apps.size, packageName, totalBytes)
                 }
                 zip.putNextEntry(ZipEntry("manifest.tsv"))
                 zip.write(manifest.toString().toByteArray(Charsets.UTF_8))
