@@ -44,20 +44,21 @@ object ContactsBackupEngine {
     private fun exportOne(resolver: ContentResolver, contactId: Long, displayName: String): String {
         val lines = mutableListOf("BEGIN:VCARD", "VERSION:3.0", "FN:${escape(displayName.ifBlank { "Unnamed contact" })}")
         val projection = arrayOf(ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1,
-            ContactsContract.Data.DATA2, ContactsContract.Data.DATA3, ContactsContract.Data.DATA4)
+            ContactsContract.Data.DATA2, ContactsContract.Data.DATA3, ContactsContract.Data.DATA4,
+            ContactsContract.Data.DATA5)
         resolver.query(ContactsContract.Data.CONTENT_URI, projection,
             ContactsContract.Data.CONTACT_ID + "=?", arrayOf(contactId.toString()), null)?.use { cursor ->
             val mimeIndex = cursor.getColumnIndexOrThrow(ContactsContract.Data.MIMETYPE)
             val d1 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA1)
             val d2 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA2)
             val d3 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA3)
-            val d4 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA4)
+            val d5 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA5)
             while (cursor.moveToNext()) {
                 val mime = cursor.getString(mimeIndex)
                 val value = cursor.getString(d1).orEmpty()
                 when (mime) {
                     ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE -> {
-                        lines += "N:${escape(cursor.getString(d3).orEmpty())};${escape(cursor.getString(d2).orEmpty())};${escape(cursor.getString(d4).orEmpty())};;"
+                        lines += "N:${escape(cursor.getString(d3).orEmpty())};${escape(cursor.getString(d2).orEmpty())};${escape(cursor.getString(d5).orEmpty())};;"
                     }
                     ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE ->
                         if (value.isNotBlank()) lines += "TEL;TYPE=CELL:${escape(value)}"
