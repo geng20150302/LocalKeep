@@ -527,6 +527,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
+                    val workerContext = kotlinx.coroutines.currentCoroutineContext()
                     AppArchiveEngine.restore(
                         this@MainActivity, archive, target,
                         onProgress = { done, total -> runOnUiThread { progress = done to total } },
@@ -536,6 +537,10 @@ class MainActivity : ComponentActivity() {
                                 val appLabel = preview.items.firstOrNull { it.packageName == packageName }?.appLabel ?: "未知应用"
                                 progressDetail = "$appLabel · $fileName · ${bytes / (1024L * 1024L)} / ${totalBytes / (1024L * 1024L)} MB"
                             }
+                        },
+                        checkCancelled = {
+                            if (workerContext[kotlinx.coroutines.Job]?.isActive == false)
+                                throw kotlinx.coroutines.CancellationException("APK restore cancelled")
                         }
                     )
                 }
@@ -603,6 +608,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
+                    val workerContext = kotlinx.coroutines.currentCoroutineContext()
                     BackupEngine.restoreArchive(
                         this@MainActivity, archive, target,
                         onProgress = { done, total -> runOnUiThread { progress = done to total } },
@@ -612,6 +618,10 @@ class MainActivity : ComponentActivity() {
                                 progressDetail = if (totalBytes > 0L) "$name · ${bytes / (1024L * 1024L)} / ${totalBytes / (1024L * 1024L)} MB"
                                     else "$name · ${bytes / (1024L * 1024L)} MB"
                             }
+                        },
+                        checkCancelled = {
+                            if (workerContext[kotlinx.coroutines.Job]?.isActive == false)
+                                throw kotlinx.coroutines.CancellationException("File restore cancelled")
                         }
                     )
                 }
