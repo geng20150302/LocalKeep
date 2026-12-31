@@ -17,7 +17,7 @@ object ContactsBackupEngine {
     private const val MAX_VCARD_BYTES = 32L * 1024 * 1024
     private const val MAX_CONTACTS = 50_000
 
-    fun exportVCard(context: Context, destination: Uri): ExportResult {
+    fun exportVCard(context: Context, destination: Uri, onProgress: (Int, Int) -> Unit = { _, _ -> }): ExportResult {
         val resolver = context.contentResolver
         var count = 0
         var bytes = 0L
@@ -29,6 +29,8 @@ object ContactsBackupEngine {
                     ContactsContract.Contacts.DISPLAY_NAME_PRIMARY + " COLLATE LOCALIZED ASC")?.use { cursor ->
                     val idIndex = cursor.getColumnIndexOrThrow(ContactsContract.Contacts._ID)
                     val nameIndex = cursor.getColumnIndexOrThrow(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
+                    val total = cursor.count.coerceAtMost(MAX_CONTACTS)
+                    onProgress(0, total)
                     while (cursor.moveToNext()) {
                         require(count < MAX_CONTACTS) { "联系人数量超过安全上限" }
                         val card = exportOne(resolver, cursor.getLong(idIndex), cursor.getString(nameIndex).orEmpty())
@@ -37,6 +39,7 @@ object ContactsBackupEngine {
                         writer.write(card)
                         bytes += cardBytes
                         count++
+                        onProgress(count, total)
                     }
                 } ?: error("无法读取联系人数据库")
             }
@@ -112,7 +115,7 @@ object ContactsBackupEngine {
         return result
     }
 
-    fun importVCard(context: Context, source: Uri): ImportResult {
+    fun importVCard(context: Context, source: Uri, onProgress: (Int, Int) -> Unit = { _, _ -> }): ImportResult {
         val raw = context.contentResolver.openInputStream(source)?.use { stream ->
             val output = java.io.ByteArrayOutputStream()
             val buffer = ByteArray(8192)
@@ -137,33 +140,32 @@ object ContactsBackupEngine {
         var imported = 0
         var skipped = 0
         var failed = 0
-        cards.forEach { card ->
+        onProgress(0, cards.size)
+        cards.forEachIndexed { index, card ->
             val keys = (card.phones.map { "p:" + normalize(it) } +
                 card.emails.map { "e:" + it.trim().lowercase(Locale.ROOT) })
                 .filter { it.length > 2 }
             if (keys.any { it in known }) {
                 skipped++
-                return@forEach
+            } else {
+                val operations = buildOperations(card)
+                if (operations.size <= 1) {
+                    skipped++
+                } else {
+                    try {
+                        resolver.applyBatch(ContactsContract.AUTHORITY, operations)
+                        known.addAll(keys)
+                        imported++
+                    } catch (error: SecurityException) {
+                        throw error
+                    } catch (error: java.util.concurrent.CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        failed++
+                    }
+                }
             }
-            val operations = buildOperations(card)
-            if (operations.size <= 1) {
-                skipped++
-                return@forEach
-            }
-            try {
-                resolver.applyBatch(ContactsContract.AUTHORITY, operations)
-                known.addAll(keys)
-                imported++
-            } catch (error: SecurityException) {
-                // Permission revocation is not a per-contact data error: stop immediately.
-                throw error
-            } catch (error: java.util.concurrent.CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                // Each contact is its own provider batch: report individual failures
-                // without claiming that the whole file was imported successfully.
-                failed++
-            }
+            onProgress(index + 1, cards.size)
         }
         return ImportResult(imported, skipped, failed)
     }
