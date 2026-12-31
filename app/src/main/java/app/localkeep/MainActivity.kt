@@ -73,6 +73,10 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) importContacts(uri) }
 
+    private val appBackupPicker = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri -> if (uri != null) exportApps(uri) }
+
     private val categories = listOf(
         BackupCategory("文件、照片与视频", "现在可通过系统选择器选择并打包备份。", true),
         BackupCategory("联系人", "支持 vCard 联系人导出与导入；需单独授权。", true),
