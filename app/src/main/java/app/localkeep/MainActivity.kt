@@ -287,9 +287,12 @@ class MainActivity : ComponentActivity() {
             status = "请先选择 APK 恢复目录。"
             return
         }
+        val preview = apkPreview ?: run {
+            status = "请先选择并校验有效的 APK 备份 ZIP。"
+            return
+        }
         if (busy) return
         busy = true
-        val preview = apkPreview ?: return
         progress = 0 to preview.apkFiles
         status = "正在恢复并重新校验 APK 文件……"
         lifecycleScope.launch {
