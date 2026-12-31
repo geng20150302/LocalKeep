@@ -46,8 +46,10 @@ object ContactsBackupEngine {
         val projection = arrayOf(ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1,
             ContactsContract.Data.DATA2, ContactsContract.Data.DATA3, ContactsContract.Data.DATA4,
             ContactsContract.Data.DATA5)
-        resolver.query(ContactsContract.Data.CONTENT_URI, projection,
-            ContactsContract.Data.CONTACT_ID + "=?", arrayOf(contactId.toString()), null)?.use { cursor ->
+        val dataCursor = resolver.query(ContactsContract.Data.CONTENT_URI, projection,
+            ContactsContract.Data.CONTACT_ID + "=?", arrayOf(contactId.toString()), null)
+            ?: error("无法读取联系人详细字段")
+        dataCursor.use { cursor ->
             val mimeIndex = cursor.getColumnIndexOrThrow(ContactsContract.Data.MIMETYPE)
             val d1 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA1)
             val d2 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA2)
@@ -97,8 +99,9 @@ object ContactsBackupEngine {
         var imported = 0
         var skipped = 0
         cards.forEach { card ->
-            val keys = card.phones.map { "p:" + normalize(it) } +
-                card.emails.map { "e:" + it.trim().lowercase(Locale.ROOT) }
+            val keys = (card.phones.map { "p:" + normalize(it) } +
+                card.emails.map { "e:" + it.trim().lowercase(Locale.ROOT) })
+                .filter { it.length > 2 }
             if (keys.any { it in known }) {
                 skipped++
                 return@forEach
