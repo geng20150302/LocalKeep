@@ -70,7 +70,16 @@ object AppArchiveEngine {
                 }
             }
         } ?: error("无法读取 APK 备份")
-        val text = manifest?.toString(Charsets.UTF_8) ?: error("APK 备份缺少 manifest.tsv")
+        val manifestBytes = manifest ?: error("APK 备份缺少 manifest.tsv")
+        val text = try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(manifestBytes))
+                .toString()
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            error("APK 清单不是有效 UTF-8")
+        }
         val lines = text.lineSequence().filter { it.isNotBlank() }.toList()
         require(lines.firstOrNull() == "LocalKeep-App-Manifest\t1") { "APK 清单格式或版本不受支持" }
         require(lines.size - 1 in 1..MAX_APK_FILES) { "APK 清单条目数量无效" }
@@ -125,6 +134,7 @@ object AppArchiveEngine {
         require(root.canWrite()) { "恢复目录不可写" }
         val created = mutableListOf<DocumentFile>()
         val packageFolders = linkedMapOf<String, DocumentFile>()
+        val itemsByEntry = checked.items.associateBy { it.entryName }
         try {
             checked.items.groupBy { it.packageName }.forEach { (packageName, group) ->
                 val folderName = uniqueName(root, packageName)
@@ -138,7 +148,7 @@ object AppArchiveEngine {
                 ZipInputStream(BufferedInputStream(raw)).use { zip ->
                     while (true) {
                         val entry = zip.nextEntry ?: break
-                        val item = checked.items.firstOrNull { it.entryName == entry.name }
+                        val item = itemsByEntry[entry.name]
                         if (item != null) {
                             val folder = packageFolders[item.packageName] ?: error("应用目录丢失")
                             val output = folder.createFile("application/vnd.android.package-archive", item.fileName)
