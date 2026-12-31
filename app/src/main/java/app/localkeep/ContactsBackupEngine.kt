@@ -238,7 +238,11 @@ object ContactsBackupEngine {
                         if (card.formattedName.isBlank()) {
                             card.formattedName = listOf(card.given, card.middle, card.family).filter { it.isNotBlank() }.joinToString(" ")
                         }
-                        if (card.formattedName.isNotBlank() || card.phones.isNotEmpty() || card.emails.isNotEmpty()) cards += card
+                        if (card.formattedName.isNotBlank() || card.phones.isNotEmpty() || card.emails.isNotEmpty() ||
+                            card.organization.isNotBlank() || card.title.isNotBlank() || card.nickname.isNotBlank() ||
+                            card.website.isNotBlank() || card.note.isNotBlank() || card.imAccounts.isNotEmpty() ||
+                            card.phoneticGiven.isNotBlank() || card.phoneticMiddle.isNotBlank() ||
+                            card.phoneticFamily.isNotBlank()) cards += card
                     }
                     current = null
                 }
