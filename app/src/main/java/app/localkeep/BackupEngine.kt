@@ -1,6 +1,7 @@
 package app.localkeep
 
 import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
@@ -14,13 +15,14 @@ object BackupEngine {
     data class Result(val archiveName: String, val fileCount: Int, val totalBytes: Long)
 
     fun createArchive(
-        resolver: ContentResolver,
+        context: Context,
         destination: Uri,
         sources: List<Uri>,
         onProgress: (Int, Int) -> Unit
     ): Result {
         require(sources.isNotEmpty()) { "请先选择要备份的文件" }
-        val folder = DocumentFile.fromTreeUri(resolver, destination)
+        val resolver = context.contentResolver
+        val folder = DocumentFile.fromTreeUri(context, destination)
             ?: error("无法访问备份目录")
         require(folder.canWrite()) { "备份目录不可写" }
 
