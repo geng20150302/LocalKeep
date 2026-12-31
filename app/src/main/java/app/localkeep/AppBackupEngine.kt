@@ -14,24 +14,62 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Exports user-installed launcher apps' installable APK files only.
+ * Exports user-selected launcher apps' installable APK files only.
  * It never reads another app's private data or claims to create a full device migration.
  */
 object AppBackupEngine {
+    data class AppCandidate(
+        val packageName: String,
+        val label: String,
+        val versionName: String,
+        val versionCode: Long,
+        val apkCount: Int
+    )
+
     data class Result(val appCount: Int, val apkCount: Int, val totalBytes: Long)
 
     private const val MAX_APPS = 1_000
     private const val MAX_APK_FILES = 4_000
-    private const val MAX_TOTAL_BYTES = 8L * 1024 * 1024 * 1024
 
-    fun exportApks(context: Context, destination: Uri, onProgress: (Int, Int) -> Unit): Result {
+    fun listApps(context: Context): List<AppCandidate> {
+        return launcherApplications(context)
+            .filter { it.packageName != context.packageName }
+            .filter { it.flags and ApplicationInfo.FLAG_SYSTEM == 0 }
+            .distinctBy { it.packageName }
+            .mapNotNull { app ->
+                runCatching {
+                    val info = context.packageManager.getPackageInfo(app.packageName, 0)
+                    val apkCount = (if (app.sourceDir.isNullOrBlank()) 0 else 1) +
+                        app.splitSourceDirs.orEmpty().size
+                    if (apkCount == 0) return@runCatching null
+                    AppCandidate(
+                        packageName = app.packageName,
+                        label = context.packageManager.getApplicationLabel(app).toString(),
+                        versionName = info.versionName.orEmpty(),
+                        versionCode = packageVersionCode(info),
+                        apkCount = apkCount
+                    )
+                }.getOrNull()
+            }
+            .sortedBy { it.label.lowercase() }
+    }
+
+    fun exportApks(
+        context: Context,
+        destination: Uri,
+        selectedPackageNames: Set<String>,
+        onProgress: (Int, Int) -> Unit
+    ): Result {
+        require(selectedPackageNames.isNotEmpty()) { "请至少选择一个应用" }
+        require(selectedPackageNames.size <= MAX_APPS) { "所选应用数量超过安全上限" }
+
         val apps = launcherApplications(context)
+            .filter { it.packageName in selectedPackageNames }
             .filter { it.packageName != context.packageName }
             .filter { it.flags and ApplicationInfo.FLAG_SYSTEM == 0 }
             .distinctBy { it.packageName }
             .sortedBy { it.packageName }
-        require(apps.isNotEmpty()) { "没有发现可备份的第三方启动器应用" }
-        require(apps.size <= MAX_APPS) { "应用数量超过安全上限" }
+        require(apps.size == selectedPackageNames.size) { "部分所选应用已不可见或已卸载，请刷新应用列表后重试" }
 
         val resolver = context.contentResolver
         var apkCount = 0
@@ -66,7 +104,6 @@ object AppBackupEngine {
                                 if (read < 0) break
                                 totalBytes = Math.addExact(totalBytes, read.toLong())
                                 entryBytes = Math.addExact(entryBytes, read.toLong())
-                                require(totalBytes <= MAX_TOTAL_BYTES) { "APK 备份总大小超过 8 GB 安全上限" }
                                 zip.write(buffer, 0, read)
                                 digest.update(buffer, 0, read)
                             }
