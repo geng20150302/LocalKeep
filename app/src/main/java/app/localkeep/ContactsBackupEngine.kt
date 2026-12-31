@@ -78,9 +78,15 @@ object ContactsBackupEngine {
                         lines += "N:${escape(cursor.getString(d3).orEmpty())};${escape(cursor.getString(d2).orEmpty())};${escape(cursor.getString(d5).orEmpty())};;"
                     }
                     ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE ->
-                        if (value.isNotBlank()) lines += "TEL;TYPE=CELL:${escape(value)}"
+                        if (value.isNotBlank()) {
+                            val type = phoneTypeToVCard(cursor.getInt(d2))
+                            lines += "TEL;TYPE=$type:${escape(value)}"
+                        }
                     ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE ->
-                        if (value.isNotBlank()) lines += "EMAIL;TYPE=INTERNET:${escape(value)}"
+                        if (value.isNotBlank()) {
+                            val type = emailTypeToVCard(cursor.getInt(d2))
+                            lines += "EMAIL;TYPE=INTERNET,$type:${escape(value)}"
+                        }
                     ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE ->
                         if (value.isNotBlank()) lines += "ORG:${escape(value)}"
                     ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE ->
@@ -142,8 +148,8 @@ object ContactsBackupEngine {
         var failed = 0
         onProgress(0, cards.size)
         cards.forEachIndexed { index, card ->
-            val keys = (card.phones.map { "p:" + normalize(it) } +
-                card.emails.map { "e:" + it.trim().lowercase(Locale.ROOT) })
+            val keys = (card.phones.map { "p:" + normalize(it.first) } +
+                card.emails.map { "e:" + it.first.trim().lowercase(Locale.ROOT) })
                 .filter { it.length > 2 }
             if (keys.any { it in known }) {
                 skipped++
@@ -175,8 +181,8 @@ object ContactsBackupEngine {
         var family: String = "",
         var given: String = "",
         var middle: String = "",
-        val phones: MutableList<String> = mutableListOf(),
-        val emails: MutableList<String> = mutableListOf(),
+        val phones: MutableList<Pair<String, Int>> = mutableListOf(),
+        val emails: MutableList<Pair<String, Int>> = mutableListOf(),
         var organization: String = "",
         var note: String = ""
     )
@@ -226,8 +232,8 @@ object ContactsBackupEngine {
                             current!!.given = parts.getOrNull(1)?.let(::unescape).orEmpty()
                             current!!.middle = parts.getOrNull(2)?.let(::unescape).orEmpty()
                         }
-                        "TEL" -> if (value.isNotBlank()) current!!.phones += value
-                        "EMAIL" -> if (value.isNotBlank()) current!!.emails += value
+                        "TEL" -> if (value.isNotBlank()) current!!.phones += value to phoneTypeFromVCard(header)
+                        "EMAIL" -> if (value.isNotBlank()) current!!.emails += value to emailTypeFromVCard(header)
                         "ORG" -> current!!.organization = splitEscaped(rawValue, ';').firstOrNull()?.let(::unescape).orEmpty()
                         "NOTE" -> current!!.note = value
                     }
@@ -260,16 +266,16 @@ object ContactsBackupEngine {
                 ContactsContract.CommonDataKinds.StructuredName.MIDDLE_NAME to card.middle
             ))
         }
-        card.phones.distinct().forEach { phone ->
+        card.phones.distinct().forEach { (phone, type) ->
             add(ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE, mapOf(
                 ContactsContract.CommonDataKinds.Phone.NUMBER to phone,
-                ContactsContract.CommonDataKinds.Phone.TYPE to ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
+                ContactsContract.CommonDataKinds.Phone.TYPE to type
             ))
         }
-        card.emails.distinct().forEach { email ->
+        card.emails.distinct().forEach { (email, type) ->
             add(ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE, mapOf(
                 ContactsContract.CommonDataKinds.Email.ADDRESS to email,
-                ContactsContract.CommonDataKinds.Email.TYPE to ContactsContract.CommonDataKinds.Email.TYPE_HOME
+                ContactsContract.CommonDataKinds.Email.TYPE to type
             ))
         }
         if (card.organization.isNotBlank()) add(ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE,
@@ -277,6 +283,52 @@ object ContactsBackupEngine {
         if (card.note.isNotBlank()) add(ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE,
             mapOf(ContactsContract.CommonDataKinds.Note.NOTE to card.note))
         return ops
+    }
+
+    private fun phoneTypeToVCard(type: Int): String = when (type) {
+        ContactsContract.CommonDataKinds.Phone.TYPE_HOME -> "HOME"
+        ContactsContract.CommonDataKinds.Phone.TYPE_WORK -> "WORK"
+        ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE -> "CELL"
+        ContactsContract.CommonDataKinds.Phone.TYPE_FAX_HOME,
+        ContactsContract.CommonDataKinds.Phone.TYPE_FAX_WORK -> "FAX"
+        ContactsContract.CommonDataKinds.Phone.TYPE_PAGER -> "PAGER"
+        ContactsContract.CommonDataKinds.Phone.TYPE_MAIN -> "VOICE"
+        else -> "OTHER"
+    }
+
+    private fun emailTypeToVCard(type: Int): String = when (type) {
+        ContactsContract.CommonDataKinds.Email.TYPE_WORK -> "WORK"
+        ContactsContract.CommonDataKinds.Email.TYPE_MOBILE -> "CELL"
+        ContactsContract.CommonDataKinds.Email.TYPE_OTHER -> "OTHER"
+        else -> "HOME"
+    }
+
+    private fun typeParameters(header: String): Set<String> =
+        Regex("(?:^|;)TYPE=([^;:]+)", RegexOption.IGNORE_CASE)
+            .find(header)?.groupValues?.getOrNull(1)
+            ?.trim('"')?.split(',')?.map { it.trim().uppercase(Locale.ROOT) }?.toSet()
+            ?: emptySet()
+
+    private fun phoneTypeFromVCard(header: String): Int {
+        val types = typeParameters(header)
+        return when {
+            "WORK" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_WORK
+            "HOME" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_HOME
+            "PAGER" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_PAGER
+            "FAX" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_OTHER
+            "OTHER" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_OTHER
+            else -> ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
+        }
+    }
+
+    private fun emailTypeFromVCard(header: String): Int {
+        val types = typeParameters(header)
+        return when {
+            "WORK" in types -> ContactsContract.CommonDataKinds.Email.TYPE_WORK
+            "CELL" in types -> ContactsContract.CommonDataKinds.Email.TYPE_MOBILE
+            "OTHER" in types -> ContactsContract.CommonDataKinds.Email.TYPE_OTHER
+            else -> ContactsContract.CommonDataKinds.Email.TYPE_HOME
+        }
     }
 
     private fun existingKeys(resolver: ContentResolver): MutableSet<String> {
