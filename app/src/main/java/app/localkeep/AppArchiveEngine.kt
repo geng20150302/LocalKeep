@@ -125,7 +125,8 @@ object AppArchiveEngine {
         context: Context,
         archive: Uri,
         destination: Uri,
-        onProgress: (Int, Int) -> Unit
+        onProgress: (Int, Int) -> Unit,
+        onDetailedProgress: (Int, Int, Long, Long, String, String) -> Unit = { done, total, _, _, _, _ -> onProgress(done, total) }
     ): RestoreResult {
         val checked = preview(context, archive)
         val root = DocumentFile.fromTreeUri(context, destination) ?: error("无法访问恢复目录")
@@ -154,6 +155,7 @@ object AppArchiveEngine {
                             created += output
                             val digest = MessageDigest.getInstance("SHA-256")
                             var size = 0L
+                            val expectedTotal = checked.totalBytes
                             context.contentResolver.openOutputStream(output.uri, "w")?.use { target ->
                                 val buffer = ByteArray(64 * 1024)
                                 while (true) {
@@ -162,6 +164,8 @@ object AppArchiveEngine {
                                     target.write(buffer, 0, count)
                                     digest.update(buffer, 0, count)
                                     size = Math.addExact(size, count.toLong())
+                                    onDetailedProgress(restored, checked.apkFiles, bytesTotal + size,
+                                        expectedTotal, item.packageName, item.fileName)
                                 }
                             } ?: error("无法写入 APK 文件：${item.fileName}")
                             require(size == item.size && digest.digest().toHex() == item.sha256) {
@@ -170,6 +174,8 @@ object AppArchiveEngine {
                             bytesTotal = Math.addExact(bytesTotal, size)
                             restored++
                             onProgress(restored, checked.apkFiles)
+                            onDetailedProgress(restored, checked.apkFiles, bytesTotal,
+                                expectedTotal, item.packageName, item.fileName)
                         }
                         zip.closeEntry()
                     }
