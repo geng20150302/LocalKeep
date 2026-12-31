@@ -103,14 +103,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val categories = listOf(
-        BackupCategory("文件、照片与视频", "现在可通过系统选择器选择并打包备份。", true),
-        BackupCategory("联系人", "支持 vCard 联系人导出与导入；需单独授权。", true),
-        BackupCategory("通话记录", "尚未接入；受系统权限及默认拨号器角色限制。", false),
-        BackupCategory("短信", "尚未接入；受默认短信应用角色及系统限制。", false),
-        BackupCategory("App 安装包与清单", "支持 APK 导出、校验及按应用整组提交系统安装；需用户确认。", true)
-    )
-
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             val granted = runCatching {
@@ -173,14 +165,13 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
                     HomeScreen(
-                        categories = categories,
                         destination = destination,
                         sourceCount = sources.size,
                         status = status,
                         busy = busy,
                         progress = progress,
                         onChooseFolder = { folderPicker.launch(null) },
-                        onChooseFiles = { sourcePicker.launch(arrayOf("*/*")) },
+                        onChooseFiles = { mimeTypes -> sourcePicker.launch(mimeTypes) },
                         onBackup = { startBackup() },
                         onVerify = { verifyPicker.launch(arrayOf("*/*")) },
                         onPreviewRestore = { archivePicker.launch(arrayOf("*/*")) },
@@ -557,22 +548,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class BackupCategory(
-    val name: String,
-    val detail: String,
-    val available: Boolean
-)
-
 @Composable
 private fun HomeScreen(
-    categories: List<BackupCategory>,
     destination: Uri?,
     sourceCount: Int,
     status: String,
     busy: Boolean,
     progress: Pair<Int, Int>,
     onChooseFolder: () -> Unit,
-    onChooseFiles: () -> Unit,
+    onChooseFiles: (Array<String>) -> Unit,
     onBackup: () -> Unit,
     onVerify: () -> Unit,
     onPreviewRestore: () -> Unit,
@@ -600,6 +584,7 @@ private fun HomeScreen(
     onInstallApkApp: (String) -> Unit,
     onExportDiagnosticLogs: () -> Unit
 ) {
+    var activeMenu by remember { mutableStateOf<String?>(null) }
     var showAllApkInstallGroups by remember(apkPreview) { mutableStateOf(false) }
     val apkGroups = remember(apkPreview) {
         apkPreview?.items?.groupBy { it.packageName }?.entries?.toList().orEmpty()
@@ -621,24 +606,43 @@ private fun HomeScreen(
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("备份能力", style = MaterialTheme.typography.titleLarge)
-                categories.forEach { category ->
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(category.name, style = MaterialTheme.typography.bodyLarge)
-                            Text(category.detail, style = MaterialTheme.typography.bodySmall)
-                        }
-                        Text(
-                            if (category.available) "可用" else "开发中",
-                            color = if (category.available) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
+                Text("备份分类", style = MaterialTheme.typography.titleLarge)
+                Button(onClick = { activeMenu = "personal" }, modifier = Modifier.fillMaxWidth()) { Text("联系人、通话记录、短信  ›") }
+                Button(onClick = { activeMenu = "apps" }, modifier = Modifier.fillMaxWidth()) { Text("App 备份  ›") }
+                Button(onClick = { activeMenu = "media" }, modifier = Modifier.fillMaxWidth()) { Text("照片、音频、视频  ›") }
+            }
+        }
+        if (activeMenu != null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = { activeMenu = null }, enabled = !busy) { Text("‹ 返回") }
+                Text(when (activeMenu) {
+                    "personal" -> "个人数据备份"
+                    "apps" -> "App 备份"
+                    else -> "照片、音频、视频"
+                }, style = MaterialTheme.typography.titleLarge)
+            }
+        }
+        if (activeMenu == "personal") {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("联系人", style = MaterialTheme.typography.titleLarge)
+                    Text("导出 vCard（姓名、电话、邮箱、组织和备注）；导入时按电话号码或邮箱做基础去重。联系人照片、群组、账户信息及厂商专有字段不在当前支持范围。导入功能尚待真机恢复测试。", style = MaterialTheme.typography.bodySmall)
+                    Button(onClick = onExportContacts, enabled = !busy) { Text("导出联系人 .vcf") }
+                    Button(onClick = onImportContacts, enabled = !busy) { Text("导入联系人 .vcf") }
+                }
+            }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("通话记录", style = MaterialTheme.typography.titleLarge)
+                    Text("功能开发中；后续将评估权限与系统角色限制。", style = MaterialTheme.typography.bodySmall)
+                    Text("尚未实现", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("短信", style = MaterialTheme.typography.titleLarge)
+                    Text("功能开发中；后续将评估默认短信应用角色及 Android 系统限制。", style = MaterialTheme.typography.bodySmall)
+                    Text("尚未实现", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -652,6 +656,7 @@ private fun HomeScreen(
             }
         }
 
+        if (activeMenu == "apps") {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("App 安装包备份", style = MaterialTheme.typography.titleLarge)
@@ -743,13 +748,18 @@ private fun HomeScreen(
             }
         }
 
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                Text("备份来源", style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(8.dp))
-                Text("已选择 $sourceCount 个文件")
-                Button(onClick = onChooseFiles, enabled = !busy) {
-                    Text("选择文件 / 照片 / 视频")
+        }
+
+        if (activeMenu == "media") {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("媒体与文件选择", style = MaterialTheme.typography.titleLarge)
+                    Text("分别选择照片、音频、视频或其他文件。", style = MaterialTheme.typography.bodySmall)
+                    Text("已选择 ${sourceCount} 个项目")
+                    Button(onClick = { onChooseFiles(arrayOf("image/*")) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("选择照片") }
+                    Button(onClick = { onChooseFiles(arrayOf("audio/*")) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("选择音频") }
+                    Button(onClick = { onChooseFiles(arrayOf("video/*")) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("选择视频") }
+                    Button(onClick = { onChooseFiles(arrayOf("*/*")) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("选择其他文件") }
                 }
             }
         }
@@ -765,6 +775,7 @@ private fun HomeScreen(
             }
         }
 
+        if (activeMenu == "media") {
         Button(
             onClick = onBackup,
             enabled = !busy && destination != null && sourceCount > 0,
@@ -773,6 +784,8 @@ private fun HomeScreen(
             Text(if (busy) "正在备份……" else "开始本地备份")
         }
         Button(onClick = onVerify, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("选择备份 ZIP 并校验完整性") }
+
+        }
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -805,7 +818,7 @@ private fun HomeScreen(
         if (busy) Text("处理进度：${progress.first} / ${progress.second}")
         Text(status, style = MaterialTheme.typography.bodyMedium)
         Text(
-            "当前源码包含文件备份与恢复、联系人 vCard 导入/导出、所选第三方应用 APK 导出、校验与整组系统安装会话；功能仍需逐项真机验证。联系人导入恢复尚未验收。通话记录和短信尚未实现。",
+            "当前已提供联系人 vCard、所选应用 APK、媒体及普通文件备份入口；通话记录和短信仍在开发中。所有恢复功能均需逐项真机验证。",
             style = MaterialTheme.typography.bodySmall
         )
     }
