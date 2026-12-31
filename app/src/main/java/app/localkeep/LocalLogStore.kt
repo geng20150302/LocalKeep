@@ -24,7 +24,7 @@ object LocalLogStore {
             if (file.length() > MAX_BYTES) {
                 val bytes = file.readBytes()
                 val keep = bytes.takeLast(KEEP_BYTES_AFTER_TRIM.toInt()).toByteArray()
-                file.writeBytes(String(keep, Charsets.UTF_8))
+                file.writeBytes(keep)
             }
             val timestamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US).format(Date())
             val safeEvent = event.replace(Regex("[\\r\\n\\t]"), " ").take(80)
