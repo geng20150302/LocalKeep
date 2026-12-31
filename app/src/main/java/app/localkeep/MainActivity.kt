@@ -99,7 +99,7 @@ class MainActivity : ComponentActivity() {
                         onChooseFolder = { folderPicker.launch(null) },
                         onChooseFiles = { sourcePicker.launch(arrayOf("*/*")) },
                         onBackup = { startBackup() },
-                        onVerify = { verifyPicker.launch(arrayOf("application/zip", "application/octet-stream")) }
+                        onVerify = { verifyPicker.launch(arrayOf("*/*")) }
                     )
                 }
             }
