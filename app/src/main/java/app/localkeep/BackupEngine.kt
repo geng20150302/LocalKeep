@@ -233,7 +233,8 @@ object BackupEngine {
         archive: Uri,
         destination: Uri,
         onProgress: (Int, Int) -> Unit,
-        onDetailedProgress: (Int, Int, Long, Long, String) -> Unit = { done, total, _, _, _ -> onProgress(done, total) }
+        onDetailedProgress: (Int, Int, Long, Long, String) -> Unit = { done, total, _, _, _ -> onProgress(done, total) },
+        checkCancelled: () -> Unit = {}
     ): RestoreResult {
         val items = previewArchive(context, archive)
         require(items.isNotEmpty()) { "备份中没有可恢复的文件" }
@@ -249,6 +250,7 @@ object BackupEngine {
             resolver.openInputStream(archive)?.use { raw ->
                 ZipInputStream(BufferedInputStream(raw)).use { zip ->
                     while (true) {
+                        checkCancelled()
                         val entry = zip.nextEntry ?: break
                         val item = itemByEntry[entry.name]
                         if (item != null && !entry.isDirectory) {
@@ -266,6 +268,7 @@ object BackupEngine {
                                 resolver.openOutputStream(output.uri, "w")?.use { target ->
                                     val buffer = ByteArray(64 * 1024)
                                     while (true) {
+                                        checkCancelled()
                                         val count = zip.read(buffer)
                                         if (count < 0) break
                                         target.write(buffer, 0, count)
