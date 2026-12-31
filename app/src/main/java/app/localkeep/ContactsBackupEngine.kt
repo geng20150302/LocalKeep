@@ -5,6 +5,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.ContactsContract
+import android.provider.DocumentsContract
 import java.io.OutputStreamWriter
 import java.util.Locale
 
@@ -20,25 +21,36 @@ object ContactsBackupEngine {
         val resolver = context.contentResolver
         var count = 0
         var bytes = 0L
-        val output = resolver.openOutputStream(destination, "w") ?: error("无法创建联系人备份文件")
-        OutputStreamWriter(output, Charsets.UTF_8).buffered().use { writer ->
-            val projection = arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
-            resolver.query(ContactsContract.Contacts.CONTENT_URI, projection, null, null,
-                ContactsContract.Contacts.DISPLAY_NAME_PRIMARY + " COLLATE LOCALIZED ASC")?.use { cursor ->
-                val idIndex = cursor.getColumnIndexOrThrow(ContactsContract.Contacts._ID)
-                val nameIndex = cursor.getColumnIndexOrThrow(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
-                while (cursor.moveToNext()) {
-                    require(count < MAX_CONTACTS) { "联系人数量超过安全上限" }
-                    val card = exportOne(resolver, cursor.getLong(idIndex), cursor.getString(nameIndex).orEmpty())
-                    val cardBytes = card.toByteArray(Charsets.UTF_8).size
-                    require(bytes + cardBytes <= MAX_VCARD_BYTES) { "联系人导出超过 32 MB 安全上限" }
-                    writer.write(card)
-                    bytes += cardBytes
-                    count++
-                }
-            } ?: error("无法读取联系人数据库")
+        try {
+            val output = resolver.openOutputStream(destination, "w") ?: error("无法创建联系人备份文件")
+            OutputStreamWriter(output, Charsets.UTF_8).buffered().use { writer ->
+                val projection = arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
+                resolver.query(ContactsContract.Contacts.CONTENT_URI, projection, null, null,
+                    ContactsContract.Contacts.DISPLAY_NAME_PRIMARY + " COLLATE LOCALIZED ASC")?.use { cursor ->
+                    val idIndex = cursor.getColumnIndexOrThrow(ContactsContract.Contacts._ID)
+                    val nameIndex = cursor.getColumnIndexOrThrow(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
+                    while (cursor.moveToNext()) {
+                        require(count < MAX_CONTACTS) { "联系人数量超过安全上限" }
+                        val card = exportOne(resolver, cursor.getLong(idIndex), cursor.getString(nameIndex).orEmpty())
+                        val cardBytes = card.toByteArray(Charsets.UTF_8).size
+                        require(bytes + cardBytes <= MAX_VCARD_BYTES) { "联系人导出超过 32 MB 安全上限" }
+                        writer.write(card)
+                        bytes += cardBytes
+                        count++
+                    }
+                } ?: error("无法读取联系人数据库")
+            }
+            return ExportResult(count, bytes)
+        } catch (error: Exception) {
+            // Best effort: remove a truncated file so it cannot be mistaken for a valid backup.
+            val deleted = runCatching { DocumentsContract.deleteDocument(resolver, destination) }.getOrDefault(false)
+            if (!deleted) runCatching { resolver.delete(destination, null, null) }
+            throw IllegalStateException(
+                if (deleted) "导出中断，已清理不完整文件：${error.message ?: error.javaClass.simpleName}"
+                else "导出中断；系统文件提供方可能保留了不完整文件，请手动删除：${error.message ?: error.javaClass.simpleName}",
+                error
+            )
         }
-        return ExportResult(count, bytes)
     }
 
     private fun exportOne(resolver: ContentResolver, contactId: Long, displayName: String): String {
