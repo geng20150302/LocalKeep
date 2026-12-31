@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
                         onChooseFiles = { sourcePicker.launch(arrayOf("*/*")) },
                         onBackup = { startBackup() },
                         onVerify = { verifyPicker.launch(arrayOf("*/*")) },
+                        onPreviewRestore = { archivePicker.launch(arrayOf("*/*")) },
                         onChooseRestoreFolder = { restoreFolderPicker.launch(null) },
                         restoreDestination = restoreDestination,
                         archivePreview = archivePreview,
@@ -258,6 +259,7 @@ private fun HomeScreen(
     onChooseFiles: () -> Unit,
     onBackup: () -> Unit,
     onVerify: () -> Unit,
+    onPreviewRestore: () -> Unit,
     onChooseRestoreFolder: () -> Unit,
     restoreDestination: Uri?,
     archivePreview: List<BackupEngine.ArchiveItem>,
@@ -330,7 +332,7 @@ private fun HomeScreen(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("备份恢复", style = MaterialTheme.typography.titleLarge)
-                Button(onClick = { archivePicker.launch(arrayOf("*/*")) }, enabled = !busy) {
+                Button(onClick = onPreviewRestore, enabled = !busy) {
                     Text("选择 ZIP 并预览恢复内容")
                 }
                 Text("已预览 ${archivePreview.size} 个文件")
