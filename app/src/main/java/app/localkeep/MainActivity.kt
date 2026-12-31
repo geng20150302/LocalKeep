@@ -50,7 +50,14 @@ class MainActivity : ComponentActivity() {
     ) { grants ->
         val action = pendingContactsAction
         pendingContactsAction = null
-        if (action != null && grants.values.all { it }) {
+        val requiredPermissions = when (action) {
+            "export" -> arrayOf(Manifest.permission.READ_CONTACTS)
+            "import" -> arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS)
+            else -> emptyArray()
+        }
+        if (action != null && requiredPermissions.isNotEmpty() &&
+            requiredPermissions.all { grants[it] == true }
+        ) {
             if (action == "export") contactsExportPicker.launch("LocalKeep-Contacts.vcf")
             else contactsImportPicker.launch(arrayOf("text/vcard", "text/x-vcard", "*/*"))
         } else {
