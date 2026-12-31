@@ -1,0 +1,249 @@
+package app.localkeep
+
+import android.content.ContentProviderOperation
+import android.content.ContentResolver
+import android.content.Context
+import android.net.Uri
+import android.provider.ContactsContract
+import java.io.OutputStreamWriter
+import java.util.Locale
+
+/** User-initiated vCard 3.0 export/import. */
+object ContactsBackupEngine {
+    data class ExportResult(val contacts: Int, val bytes: Long)
+    data class ImportResult(val imported: Int, val skippedDuplicates: Int)
+
+    private const val MAX_VCARD_BYTES = 32L * 1024 * 1024
+    private const val MAX_CONTACTS = 50_000
+
+    fun exportVCard(context: Context, destination: Uri): ExportResult {
+        val resolver = context.contentResolver
+        var count = 0
+        var bytes = 0L
+        val output = resolver.openOutputStream(destination, "w") ?: error("无法创建联系人备份文件")
+        OutputStreamWriter(output, Charsets.UTF_8).buffered().use { writer ->
+            val projection = arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
+            resolver.query(ContactsContract.Contacts.CONTENT_URI, projection, null, null,
+                ContactsContract.Contacts.DISPLAY_NAME_PRIMARY + " COLLATE LOCALIZED ASC")?.use { cursor ->
+                val idIndex = cursor.getColumnIndexOrThrow(ContactsContract.Contacts._ID)
+                val nameIndex = cursor.getColumnIndexOrThrow(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
+                while (cursor.moveToNext()) {
+                    require(count < MAX_CONTACTS) { "联系人数量超过安全上限" }
+                    val card = exportOne(resolver, cursor.getLong(idIndex), cursor.getString(nameIndex).orEmpty())
+                    writer.write(card)
+                    bytes += card.toByteArray(Charsets.UTF_8).size
+                    count++
+                }
+            } ?: error("无法读取联系人数据库")
+        }
+        return ExportResult(count, bytes)
+    }
+
+    private fun exportOne(resolver: ContentResolver, contactId: Long, displayName: String): String {
+        val lines = mutableListOf("BEGIN:VCARD", "VERSION:3.0", "FN:\${escape(displayName.ifBlank { "Unnamed contact" })}")
+        val projection = arrayOf(ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1,
+            ContactsContract.Data.DATA2, ContactsContract.Data.DATA3, ContactsContract.Data.DATA4)
+        resolver.query(ContactsContract.Data.CONTENT_URI, projection,
+            ContactsContract.Data.CONTACT_ID + "=?", arrayOf(contactId.toString()), null)?.use { cursor ->
+            val mimeIndex = cursor.getColumnIndexOrThrow(ContactsContract.Data.MIMETYPE)
+            val d1 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA1)
+            val d2 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA2)
+            val d3 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA3)
+            val d4 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA4)
+            while (cursor.moveToNext()) {
+                val mime = cursor.getString(mimeIndex)
+                val value = cursor.getString(d1).orEmpty()
+                when (mime) {
+                    ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE -> {
+                        lines += "N:\${escape(cursor.getString(d3).orEmpty())};\${escape(cursor.getString(d2).orEmpty())};\${escape(cursor.getString(d4).orEmpty())};;"
+                    }
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE ->
+                        if (value.isNotBlank()) lines += "TEL;TYPE=CELL:\${escape(value)}"
+                    ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE ->
+                        if (value.isNotBlank()) lines += "EMAIL;TYPE=INTERNET:\${escape(value)}"
+                    ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE ->
+                        if (value.isNotBlank()) lines += "ORG:\${escape(value)}"
+                    ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE ->
+                        if (value.isNotBlank()) lines += "NOTE:\${escape(value)}"
+                }
+            }
+        }
+        lines += "END:VCARD"
+        return lines.joinToString("\r\n", postfix = "\r\n")
+    }
+
+    fun importVCard(context: Context, source: Uri): ImportResult {
+        val raw = context.contentResolver.openInputStream(source)?.use { stream ->
+            val bytes = stream.readBytes()
+            require(bytes.size.toLong() <= MAX_VCARD_BYTES) { "联系人备份超过 32 MB 安全上限" }
+            bytes.toString(Charsets.UTF_8)
+        } ?: error("无法读取联系人备份文件")
+        val cards = parseCards(raw)
+        require(cards.isNotEmpty()) { "文件中没有可导入的联系人" }
+        require(cards.size <= MAX_CONTACTS) { "联系人数量超过安全上限" }
+        val resolver = context.contentResolver
+        val known = existingKeys(resolver)
+        var imported = 0
+        var skipped = 0
+        cards.forEach { card ->
+            val keys = card.phones.map { "p:" + normalize(it) } +
+                card.emails.map { "e:" + it.trim().lowercase(Locale.ROOT) }
+            if (keys.any { it in known }) {
+                skipped++
+                return@forEach
+            }
+            val operations = buildOperations(card)
+            if (operations.size <= 1) {
+                skipped++
+                return@forEach
+            }
+            resolver.applyBatch(ContactsContract.AUTHORITY, operations)
+            known.addAll(keys)
+            imported++
+        }
+        return ImportResult(imported, skipped)
+    }
+
+    private data class VCard(
+        var formattedName: String = "",
+        var family: String = "",
+        var given: String = "",
+        var middle: String = "",
+        val phones: MutableList<String> = mutableListOf(),
+        val emails: MutableList<String> = mutableListOf(),
+        var organization: String = "",
+        var note: String = ""
+    )
+
+    private fun parseCards(text: String): List<VCard> {
+        val unfolded = text.replace("\r\n ", "").replace("\n ", "").replace("\r ", "")
+        val cards = mutableListOf<VCard>()
+        var current: VCard? = null
+        unfolded.lineSequence().forEach { line ->
+            when {
+                line.equals("BEGIN:VCARD", true) -> {
+                    require(current == null) { "vCard 嵌套格式无效" }
+                    current = VCard()
+                }
+                line.equals("END:VCARD", true) -> {
+                    current?.let { card ->
+                        if (card.formattedName.isBlank()) {
+                            card.formattedName = listOf(card.given, card.family).filter { it.isNotBlank() }.joinToString(" ")
+                        }
+                        if (card.formattedName.isNotBlank() || card.phones.isNotEmpty() || card.emails.isNotEmpty()) cards += card
+                    }
+                    current = null
+                }
+                current != null -> {
+                    val colon = line.indexOf(':')
+                    if (colon <= 0) return@forEach
+                    val property = line.substring(0, colon).substringBefore(';').uppercase(Locale.ROOT)
+                    val rawValue = line.substring(colon + 1)
+                    val value = unescape(rawValue)
+                    when (property) {
+                        "FN" -> current!!.formattedName = value
+                        "N" -> {
+                            val parts = splitEscaped(rawValue, ';')
+                            current!!.family = parts.getOrNull(0)?.let(::unescape).orEmpty()
+                            current!!.given = parts.getOrNull(1)?.let(::unescape).orEmpty()
+                            current!!.middle = parts.getOrNull(2)?.let(::unescape).orEmpty()
+                        }
+                        "TEL" -> if (value.isNotBlank()) current!!.phones += value
+                        "EMAIL" -> if (value.isNotBlank()) current!!.emails += value
+                        "ORG" -> current!!.organization = value.substringBefore(';')
+                        "NOTE" -> current!!.note = value
+                    }
+                }
+            }
+        }
+        require(current == null) { "vCard 缺少 END:VCARD" }
+        return cards
+    }
+
+    private fun buildOperations(card: VCard): ArrayList<ContentProviderOperation> {
+        val ops = arrayListOf<ContentProviderOperation>()
+        val rawIndex = ops.size
+        ops += ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+            .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
+            .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null).build()
+        fun add(mime: String, values: Map<String, Any?>) {
+            val builder = ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
+                .withValue(ContactsContract.Data.MIMETYPE, mime)
+            values.forEach { (key, value) -> builder.withValue(key, value) }
+            ops += builder.build()
+        }
+        if (card.formattedName.isNotBlank() || card.given.isNotBlank() || card.family.isNotBlank()) {
+            add(ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE, mapOf(
+                ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME to card.formattedName,
+                ContactsContract.CommonDataKinds.StructuredName.GIVEN_NAME to card.given,
+                ContactsContract.CommonDataKinds.StructuredName.FAMILY_NAME to card.family,
+                ContactsContract.CommonDataKinds.StructuredName.MIDDLE_NAME to card.middle
+            ))
+        }
+        card.phones.distinct().forEach { phone ->
+            add(ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE, mapOf(
+                ContactsContract.CommonDataKinds.Phone.NUMBER to phone,
+                ContactsContract.CommonDataKinds.Phone.TYPE to ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
+            ))
+        }
+        card.emails.distinct().forEach { email ->
+            add(ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE, mapOf(
+                ContactsContract.CommonDataKinds.Email.ADDRESS to email,
+                ContactsContract.CommonDataKinds.Email.TYPE to ContactsContract.CommonDataKinds.Email.TYPE_HOME
+            ))
+        }
+        if (card.organization.isNotBlank()) add(ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE,
+            mapOf(ContactsContract.CommonDataKinds.Organization.COMPANY to card.organization))
+        if (card.note.isNotBlank()) add(ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE,
+            mapOf(ContactsContract.CommonDataKinds.Note.NOTE to card.note))
+        return ops
+    }
+
+    private fun existingKeys(resolver: ContentResolver): MutableSet<String> {
+        val keys = mutableSetOf<String>()
+        resolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use { cursor ->
+            while (cursor.moveToNext()) cursor.getString(0)?.let { keys += "p:" + normalize(it) }
+        }
+        resolver.query(ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+            arrayOf(ContactsContract.CommonDataKinds.Email.ADDRESS), null, null, null)?.use { cursor ->
+            while (cursor.moveToNext()) cursor.getString(0)?.let { keys += "e:" + it.trim().lowercase(Locale.ROOT) }
+        }
+        return keys
+    }
+
+    private fun normalize(value: String): String = value.filter { it.isDigit() }
+
+    private fun escape(value: String): String = value.replace("\\", "\\\\")
+        .replace("\n", "\\n").replace(";", "\\;").replace(",", "\\,")
+
+    private fun unescape(value: String): String {
+        val out = StringBuilder()
+        var escaped = false
+        value.forEach { char ->
+            if (escaped) {
+                out.append(if (char == 'n' || char == 'N') '\n' else char)
+                escaped = false
+            } else if (char == '\\') escaped = true else out.append(char)
+        }
+        if (escaped) out.append('\\')
+        return out.toString()
+    }
+
+    private fun splitEscaped(value: String, delimiter: Char): List<String> {
+        val parts = mutableListOf<String>()
+        var escaped = false
+        var start = 0
+        value.forEachIndexed { index, char ->
+            if (escaped) escaped = false
+            else if (char == '\\') escaped = true
+            else if (char == delimiter) {
+                parts += value.substring(start, index)
+                start = index + 1
+            }
+        }
+        parts += value.substring(start)
+        return parts
+    }
+}
