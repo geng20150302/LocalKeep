@@ -175,7 +175,7 @@ object ContactsBackupEngine {
     )
 
     private fun parseCards(text: String): List<VCard> {
-        val unfolded = text.replace(Regex("\\r\\n[ \\t]|\\n[ \\t]|\\r[ \\t]"), "")
+        val unfolded = text.removePrefix("\uFEFF").replace(Regex("\\r\\n[ \\t]|\\n[ \\t]|\\r[ \\t]"), "")
         var sawCard = false
         val cards = mutableListOf<VCard>()
         var current: VCard? = null
@@ -198,8 +198,17 @@ object ContactsBackupEngine {
                 }
                 current != null -> {
                     val colon = line.indexOf(':')
-                    if (colon <= 0) return@forEach
-                    val property = line.substring(0, colon).substringBefore(';').uppercase(Locale.ROOT)
+                    require(colon > 0) { "vCard 字段格式无效" }
+                    val header = line.substring(0, colon)
+                    require(!header.contains("ENCODING=QUOTED-PRINTABLE", true)) {
+                        "暂不支持 quoted-printable 编码的 vCard 字段，请先转换为 UTF-8 vCard"
+                    }
+                    val charsetParameter = Regex("CHARSET=([^;:]+)", RegexOption.IGNORE_CASE)
+                        .find(header)?.groupValues?.getOrNull(1)
+                    require(charsetParameter == null || charsetParameter.equals("UTF-8", true)) {
+                        "暂不支持非 UTF-8 字符集的 vCard 字段"
+                    }
+                    val property = header.substringBefore(';').uppercase(Locale.ROOT)
                     val rawValue = line.substring(colon + 1)
                     val value = unescape(rawValue)
                     when (property) {
