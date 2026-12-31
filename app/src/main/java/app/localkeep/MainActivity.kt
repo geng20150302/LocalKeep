@@ -198,7 +198,7 @@ class MainActivity : ComponentActivity() {
                 val result = withContext(Dispatchers.IO) {
                     ContactsBackupEngine.importVCard(this@MainActivity, uri)
                 }
-                status = "联系人导入完成：新增 ${result.imported} 个，按号码或邮箱跳过重复项 ${result.skippedDuplicates} 个。"
+                status = "联系人导入处理完成：新增 ${result.imported} 个，跳过重复项 ${result.skippedDuplicates} 个，失败 ${result.failed} 个。"
             } catch (error: Exception) {
                 status = "联系人导入失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
