@@ -69,6 +69,7 @@ object ResumableAppBackupEngine {
     suspend fun export(
         context: Context,
         treeUri: Uri,
+        jobId: String,
         selectedPackageNames: Set<String>,
         onProgress: (Progress) -> Unit
     ): Result {
@@ -81,9 +82,13 @@ object ResumableAppBackupEngine {
             ?: error("无法访问所选目录，请重新选择备份目录")
         require(root.isDirectory && root.canWrite()) { "所选目录不可写，请检查目录权限" }
 
-        val jobId = findOrCreateJobId(root, treeUri, selected)
-        val jobDir = root.findFile(ROOT_PREFIX + jobId)
-            ?: error("备份任务目录丢失")
+        require(jobId.matches(Regex("[A-Za-z0-9-]{8,64}"))) { "备份任务 ID 无效" }
+        val jobDir = root.findFile(ROOT_PREFIX + jobId) ?: run {
+            val created = root.createDirectory(ROOT_PREFIX + jobId) ?: error("无法创建备份任务目录")
+            created.createDirectory("staging") ?: error("无法创建临时目录")
+            created.createDirectory("apps") ?: error("无法创建应用目录")
+            created
+        }
         val staging = jobDir.findFile("staging") ?: jobDir.createDirectory("staging")
             ?: error("无法创建临时备份目录")
         val appsDir = jobDir.findFile("apps") ?: jobDir.createDirectory("apps")
@@ -217,16 +222,6 @@ object ResumableAppBackupEngine {
             finalState.apps.values.count { it.error != null }, apkFiles, bytesProcessed)
     }
 
-    private fun findOrCreateJobId(root: DocumentFile, treeUri: Uri, selected: List<String>): String {
-        // A new task always gets a new ID. A restart is identified by the stable work input job ID
-        // in the worker integration; this fallback creates a collision-resistant directory.
-        val id = java.util.UUID.randomUUID().toString()
-        val dir = root.createDirectory(ROOT_PREFIX + id) ?: error("无法创建备份任务目录")
-        dir.createDirectory("staging") ?: error("无法创建临时目录")
-        dir.createDirectory("apps") ?: error("无法创建应用目录")
-        return id
-    }
-
     private suspend fun copyAndHash(
         input: InputStream,
         output: OutputStream,
@@ -345,8 +340,9 @@ object ResumableAppBackupEngine {
         return context.packageManager.getPackageInfo(packageName, 0)
     }
 
+    @Suppress("DEPRECATION")
     private fun packageVersionCode(info: PackageInfo): Long =
-        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
 
     private fun validPackageName(value: String): Boolean =
         value.length <= 255 && value.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))
