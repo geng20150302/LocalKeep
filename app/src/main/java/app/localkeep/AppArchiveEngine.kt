@@ -97,7 +97,7 @@ object AppArchiveEngine {
                 "APK 清单路径与包名不匹配"
             }
             val size = fields[5].toLongOrNull() ?: error("APK 文件大小无效")
-            require(size >= 0 && fields[6].matches(Regex("[0-9a-fA-F]{64}"))) {
+            require(size > 0 && fields[6].matches(Regex("[0-9a-fA-F]{64}"))) {
                 "APK 文件大小或 SHA-256 无效"
             }
             ApkItem(packageName, label, version, versionCode, entryName,
