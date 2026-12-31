@@ -57,6 +57,8 @@ object BackupEngine {
                         val entryName = "files/%04d-%s".format(index + 1, safeName(name))
                         val digest = MessageDigest.getInstance("SHA-256")
                         var size = 0L
+                        var lastProgressBytes = 0L
+                        var lastProgressNanos = System.nanoTime()
                         zip.putNextEntry(ZipEntry(entryName))
                         val input = resolver.openInputStream(uri)
                             ?: error("无法读取文件：$name")
@@ -68,8 +70,13 @@ object BackupEngine {
                                 zip.write(buffer, 0, count)
                                 digest.update(buffer, 0, count)
                                 size += count
-                                onDetailedProgress(index, sources.size, completedBytes + size, expectedTotal,
-                                    "$name")
+                                val now = System.nanoTime()
+                                if (size - lastProgressBytes >= 4L * 1024L * 1024L ||
+                                    now - lastProgressNanos >= 250_000_000L) {
+                                    onDetailedProgress(index, sources.size, completedBytes + size, expectedTotal, name)
+                                    lastProgressBytes = size
+                                    lastProgressNanos = now
+                                }
                             }
                         }
                         zip.closeEntry()
@@ -246,6 +253,8 @@ object BackupEngine {
                             try {
                                 val digest = MessageDigest.getInstance("SHA-256")
                                 var written = 0L
+                                var lastProgressBytes = 0L
+                                var lastProgressNanos = System.nanoTime()
                                 resolver.openOutputStream(output.uri, "w")?.use { target ->
                                     val buffer = ByteArray(64 * 1024)
                                     while (true) {
@@ -254,8 +263,14 @@ object BackupEngine {
                                         target.write(buffer, 0, count)
                                         digest.update(buffer, 0, count)
                                         written = Math.addExact(written, count.toLong())
-                                        onDetailedProgress(created.size - 1, items.size, totalBytes + written,
-                                            expectedTotal, outputName)
+                                        val now = System.nanoTime()
+                                        if (written - lastProgressBytes >= 4L * 1024L * 1024L ||
+                                            now - lastProgressNanos >= 250_000_000L) {
+                                            onDetailedProgress(created.size - 1, items.size, totalBytes + written,
+                                                expectedTotal, outputName)
+                                            lastProgressBytes = written
+                                            lastProgressNanos = now
+                                        }
                                     }
                                 } ?: error("无法写入恢复文件：$outputName")
                                 require(written == item.size && digest.digest().toHex() == item.sha256) {
