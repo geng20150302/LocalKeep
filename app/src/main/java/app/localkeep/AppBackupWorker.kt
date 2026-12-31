@@ -13,6 +13,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -38,26 +39,31 @@ class AppBackupWorker(
             try {
                 LocalLogStore.record(applicationContext, "apk_export_worker_started",
                     "selected_apps=${packages.size}")
+                var lastPublishedBytes = 0L
                 val result = AppBackupEngine.exportApks(
                     applicationContext, destination, packages
                 ) { done, total, packageName, bytes ->
-                    setProgressAsync(
-                        workDataOf(
-                            KEY_DONE to done,
-                            KEY_TOTAL to total,
-                            KEY_BYTES to bytes,
-                            KEY_PACKAGE to packageName
+                    if (isStopped) throw CancellationException("APK 备份任务已取消")
+                    if (bytes - lastPublishedBytes >= 64L * 1024L * 1024L || done == total) {
+                        setProgressAsync(
+                            workDataOf(
+                                KEY_DONE to done,
+                                KEY_TOTAL to total,
+                                KEY_BYTES to bytes,
+                                KEY_PACKAGE to packageName
+                            )
                         )
-                    )
-                    notificationManager().notify(
-                        NOTIFICATION_ID,
-                        buildNotification(done, total, bytes, "正在备份 $packageName")
-                    )
-                    LocalLogStore.record(
-                        applicationContext,
-                        "apk_export_progress",
-                        "apps_completed=$done/$total;current_package=$packageName;source_bytes_processed=$bytes"
-                    )
+                        notificationManager().notify(
+                            NOTIFICATION_ID,
+                            buildNotification(done, total, bytes, "正在备份 $packageName")
+                        )
+                        LocalLogStore.record(
+                            applicationContext,
+                            "apk_export_progress",
+                            "apps_completed=$done/$total;current_package=$packageName;source_bytes_processed=$bytes"
+                        )
+                        lastPublishedBytes = bytes
+                    }
                 }
                 LocalLogStore.record(
                     applicationContext,
@@ -76,6 +82,9 @@ class AppBackupWorker(
                         KEY_RESULT_BYTES to result.totalBytes
                     )
                 )
+            } catch (cancelled: CancellationException) {
+                LocalLogStore.record(applicationContext, "apk_export_cancelled", "WorkManager requested cancellation")
+                throw cancelled
             } catch (error: Exception) {
                 LocalLogStore.record(
                     applicationContext, "apk_export_failed",

@@ -13,6 +13,7 @@ import java.util.Base64
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.CancellationException
 
 /**
  * Exports user-selected launcher apps' installable APK files only.
@@ -110,7 +111,7 @@ object AppBackupEngine {
                                 entryBytes = Math.addExact(entryBytes, read.toLong())
                                 zip.write(buffer, 0, read)
                                 digest.update(buffer, 0, read)
-                                if (totalBytes - lastProgressBytes >= 256L * 1024L * 1024L) {
+                                if (totalBytes - lastProgressBytes >= 8L * 1024L * 1024L) {
                                     zip.flush()
                                     onProgress(index, apps.size, packageName, totalBytes)
                                     lastProgressBytes = totalBytes
@@ -133,6 +134,10 @@ object AppBackupEngine {
                 zip.closeEntry()
             }
             return Result(apps.size, apkCount, totalBytes)
+        } catch (cancelled: CancellationException) {
+            runCatching { android.provider.DocumentsContract.deleteDocument(resolver, destination) }
+            runCatching { resolver.delete(destination, null, null) }
+            throw cancelled
         } catch (failure: Exception) {
             runCatching { android.provider.DocumentsContract.deleteDocument(resolver, destination) }
             runCatching { resolver.delete(destination, null, null) }
