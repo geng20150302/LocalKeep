@@ -962,7 +962,7 @@ private fun HomeScreen(
                     }
                     Text("按应用整组安装（需要系统确认）", style = MaterialTheme.typography.titleSmall)
                     apkGroups.take(if (showAllApkInstallGroups) apkGroups.size else 20).forEach { (packageName, appItems) ->
-                        val label = appItems.firstOrNull()?.appLabel ?: packageName
+                        val label = appItems.firstOrNull()?.appLabel?.takeIf { it.isNotBlank() } ?: "应用"
                         Button(
                             onClick = { onInstallApkApp(packageName) },
                             enabled = !busy,
