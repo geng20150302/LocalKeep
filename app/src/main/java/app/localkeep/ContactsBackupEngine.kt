@@ -217,13 +217,27 @@ object ContactsBackupEngine {
 
     private fun existingKeys(resolver: ContentResolver): MutableSet<String> {
         val keys = mutableSetOf<String>()
-        resolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-            arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use { cursor ->
-            while (cursor.moveToNext()) cursor.getString(0)?.let { keys += "p:" + normalize(it) }
+        val phoneCursor = resolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)
+            ?: error("无法读取现有联系人电话，已停止导入以避免重复")
+        phoneCursor.use { cursor ->
+            while (cursor.moveToNext()) {
+                cursor.getString(0)?.let { number ->
+                    val normalized = normalize(number)
+                    if (normalized.isNotBlank()) keys += "p:$normalized"
+                }
+            }
         }
-        resolver.query(ContactsContract.CommonDataKinds.Email.CONTENT_URI,
-            arrayOf(ContactsContract.CommonDataKinds.Email.ADDRESS), null, null, null)?.use { cursor ->
-            while (cursor.moveToNext()) cursor.getString(0)?.let { keys += "e:" + it.trim().lowercase(Locale.ROOT) }
+        val emailCursor = resolver.query(ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+            arrayOf(ContactsContract.CommonDataKinds.Email.ADDRESS), null, null, null)
+            ?: error("无法读取现有联系人邮箱，已停止导入以避免重复")
+        emailCursor.use { cursor ->
+            while (cursor.moveToNext()) {
+                cursor.getString(0)?.let { email ->
+                    val normalized = email.trim().lowercase(Locale.ROOT)
+                    if (normalized.isNotBlank()) keys += "e:$normalized"
+                }
+            }
         }
         return keys
     }
