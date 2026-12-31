@@ -232,8 +232,8 @@ object ContactsBackupEngine {
                             current!!.given = parts.getOrNull(1)?.let(::unescape).orEmpty()
                             current!!.middle = parts.getOrNull(2)?.let(::unescape).orEmpty()
                         }
-                        "TEL" -> if (value.isNotBlank()) current!!.phones += value to phoneTypeFromVCard(header)
-                        "EMAIL" -> if (value.isNotBlank()) current!!.emails += value to emailTypeFromVCard(header)
+                        "TEL" -> if (value.isNotBlank()) current!!.phones += (value to phoneTypeFromVCard(header))
+                        "EMAIL" -> if (value.isNotBlank()) current!!.emails += (value to emailTypeFromVCard(header))
                         "ORG" -> current!!.organization = splitEscaped(rawValue, ';').firstOrNull()?.let(::unescape).orEmpty()
                         "NOTE" -> current!!.note = value
                     }
@@ -289,8 +289,8 @@ object ContactsBackupEngine {
         ContactsContract.CommonDataKinds.Phone.TYPE_HOME -> "HOME"
         ContactsContract.CommonDataKinds.Phone.TYPE_WORK -> "WORK"
         ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE -> "CELL"
-        ContactsContract.CommonDataKinds.Phone.TYPE_FAX_HOME,
-        ContactsContract.CommonDataKinds.Phone.TYPE_FAX_WORK -> "FAX"
+        ContactsContract.CommonDataKinds.Phone.TYPE_FAX_HOME -> "FAX,HOME"
+        ContactsContract.CommonDataKinds.Phone.TYPE_FAX_WORK -> "FAX,WORK"
         ContactsContract.CommonDataKinds.Phone.TYPE_PAGER -> "PAGER"
         ContactsContract.CommonDataKinds.Phone.TYPE_MAIN -> "VOICE"
         else -> "OTHER"
@@ -315,7 +315,10 @@ object ContactsBackupEngine {
             "WORK" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_WORK
             "HOME" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_HOME
             "PAGER" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_PAGER
+            "FAX" in types && "WORK" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_FAX_WORK
+            "FAX" in types && "HOME" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_FAX_HOME
             "FAX" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_OTHER
+            "VOICE" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_MAIN
             "OTHER" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_OTHER
             else -> ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
         }
