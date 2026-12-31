@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import java.io.File
+import kotlinx.coroutines.CancellationException
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
@@ -28,8 +30,23 @@ class AppBackupWorker(
     override suspend fun doWork(): Result {
         val destination = inputData.getString(KEY_DESTINATION)?.let(Uri::parse)
             ?: return Result.failure(workDataOf(KEY_ERROR to "缺少备份目标位置"))
-        val packages = inputData.getStringArray(KEY_PACKAGES)?.toSet().orEmpty()
-        if (packages.isEmpty()) return Result.failure(workDataOf(KEY_ERROR to "没有选择应用"))
+        val packagesPath = inputData.getString(KEY_PACKAGES_FILE)
+            ?: return Result.failure(workDataOf(KEY_ERROR to "缺少应用清单"))
+        val packagesFile = File(packagesPath)
+        val allowedParent = applicationContext.filesDir.canonicalFile
+        if (packagesFile.canonicalFile.parentFile != allowedParent) {
+            return Result.failure(workDataOf(KEY_ERROR to "应用清单路径无效"))
+        }
+        val packages = try {
+            packagesFile.readLines(Charsets.UTF_8).filter { it.isNotBlank() }.toSet()
+        } catch (error: Exception) {
+            packagesFile.delete()
+            return Result.failure(workDataOf(KEY_ERROR to "无法读取应用清单：${error.message ?: error.javaClass.simpleName}"))
+        }
+        if (packages.isEmpty()) {
+            packagesFile.delete()
+            return Result.failure(workDataOf(KEY_ERROR to "没有选择应用"))
+        }
 
         createNotificationChannel()
         setForeground(createForegroundInfo(0, packages.size, "准备读取 APK"))
@@ -76,6 +93,8 @@ class AppBackupWorker(
                         KEY_RESULT_BYTES to result.totalBytes
                     )
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 LocalLogStore.record(
                     applicationContext, "apk_export_failed",
@@ -87,6 +106,8 @@ class AppBackupWorker(
                         .apply { flags = flags or Notification.FLAG_AUTO_CANCEL }
                 )
                 Result.failure(workDataOf(KEY_ERROR to (error.message ?: error.javaClass.simpleName)))
+            } finally {
+                packagesFile.delete()
             }
         }
     }
@@ -139,7 +160,7 @@ class AppBackupWorker(
         const val UNIQUE_WORK_NAME = "localkeep-apk-backup"
         const val WORK_TAG = "localkeep-apk-backup"
         const val KEY_DESTINATION = "destination_uri"
-        const val KEY_PACKAGES = "selected_packages"
+        const val KEY_PACKAGES_FILE = "selected_packages_file"
         const val KEY_DONE = "done"
         const val KEY_TOTAL = "total"
         const val KEY_BYTES = "source_bytes_processed"
