@@ -562,17 +562,33 @@ private fun HomeScreen(
     onRestore: () -> Unit,
     onExportContacts: () -> Unit,
     onImportContacts: () -> Unit,
+    onLoadApps: () -> Unit,
+    availableApps: List<AppBackupEngine.AppCandidate>,
+    selectedAppPackages: Set<String>,
+    apkSearch: String,
+    onApkSearchChange: (String) -> Unit,
+    onToggleApp: (String, Boolean) -> Unit,
+    onSelectFilteredApps: (Set<String>) -> Unit,
+    onClearSelectedApps: () -> Unit,
     onBackupApps: () -> Unit,
     apkPreview: AppArchiveEngine.Preview?,
     apkRestoreFolder: Uri?,
     onChooseApkArchive: () -> Unit,
     onChooseApkRestoreFolder: () -> Unit,
     onRestoreApks: () -> Unit,
-    onInstallApkApp: (String) -> Unit
+    onInstallApkApp: (String) -> Unit,
+    onExportDiagnosticLogs: () -> Unit
 ) {
     var showAllApkInstallGroups by remember(apkPreview) { mutableStateOf(false) }
     val apkGroups = remember(apkPreview) {
         apkPreview?.items?.groupBy { it.packageName }?.entries?.toList().orEmpty()
+    }
+    val filteredApps = remember(availableApps, apkSearch) {
+        val query = apkSearch.trim().lowercase()
+        if (query.isEmpty()) availableApps
+        else availableApps.filter {
+            it.label.lowercase().contains(query) || it.packageName.lowercase().contains(query)
+        }
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -609,7 +625,7 @@ private fun HomeScreen(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("联系人备份", style = MaterialTheme.typography.titleLarge)
-                Text("导出 vCard（姓名、电话、邮箱、组织和备注）；导入时按电话号码或邮箱做基础去重。联系人照片、群组、账户信息及厂商专有字段不在当前支持范围。", style = MaterialTheme.typography.bodySmall)
+                Text("导出 vCard（姓名、电话、邮箱、组织和备注）；导入时按电话号码或邮箱做基础去重。联系人照片、群组、账户信息及厂商专有字段不在当前支持范围。导入功能尚待真机恢复测试。", style = MaterialTheme.typography.bodySmall)
                 Button(onClick = onExportContacts, enabled = !busy) { Text("导出联系人 .vcf") }
                 Button(onClick = onImportContacts, enabled = !busy) { Text("导入联系人 .vcf") }
             }
@@ -618,8 +634,57 @@ private fun HomeScreen(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("App 安装包备份", style = MaterialTheme.typography.titleLarge)
-                Text("导出可见的第三方启动器应用 APK（含拆分 APK）和版本清单。可将同一应用的 base / split APK 作为一个系统安装会话提交；需在系统设置允许本存安装未知应用，并由 Android 最终确认。不会备份应用私有数据或登录状态。", style = MaterialTheme.typography.bodySmall)
-                Button(onClick = onBackupApps, enabled = !busy) { Text("导出已安装应用 APK") }
+                Text("先加载应用列表，再手动勾选需要备份的应用；只导出所选应用的 base / split APK。不会备份应用私有数据或登录状态。", style = MaterialTheme.typography.bodySmall)
+                Button(onClick = onLoadApps, enabled = !busy) { Text("加载 / 刷新可备份应用") }
+                if (availableApps.isNotEmpty()) {
+                    Text("已发现 ${availableApps.size} 个应用，已选择 ${selectedAppPackages.size} 个。")
+                    OutlinedTextField(
+                        value = apkSearch,
+                        onValueChange = onApkSearchChange,
+                        enabled = !busy,
+                        label = { Text("搜索应用名称或包名") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onSelectFilteredApps(filteredApps.map { it.packageName }.toSet()) },
+                            enabled = !busy && filteredApps.isNotEmpty()
+                        ) { Text("选择当前筛选全部（${filteredApps.size}）") }
+                        Button(onClick = onClearSelectedApps, enabled = !busy && selectedAppPackages.isNotEmpty()) {
+                            Text("清空选择")
+                        }
+                    }
+                    filteredApps.take(100).forEach { app ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = app.packageName in selectedAppPackages,
+                                onCheckedChange = { checked -> onToggleApp(app.packageName, checked) },
+                                enabled = !busy
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(app.label, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "${app.packageName} · ${app.versionName} · ${app.apkCount} 个 APK",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                    if (filteredApps.size > 100) {
+                        Text("当前筛选结果共 ${filteredApps.size} 个，仅显示前 100 个；可继续输入名称或包名缩小范围。", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Button(
+                        onClick = onBackupApps,
+                        enabled = !busy && selectedAppPackages.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("导出所选应用 APK（${selectedAppPackages.size}）") }
+                } else {
+                    Text("尚未加载应用列表；不会默认选择或备份全部应用。", style = MaterialTheme.typography.bodySmall)
+                }
                 Button(onClick = onChooseApkArchive, enabled = !busy) { Text("选择 APK 备份 ZIP 并校验") }
                 if (apkPreview != null) {
                     Text("校验通过：${apkPreview.apps} 个应用，${apkPreview.apkFiles} 个 APK，${apkPreview.totalBytes} 字节。")
@@ -653,6 +718,7 @@ private fun HomeScreen(
                         Text("恢复 APK 文件（不自动安装）")
                     }
                 }
+                Text("APK 总大小不再设置 8 GB 固定上限；仍受手机剩余空间、文件系统和系统可用资源限制。", style = MaterialTheme.typography.bodySmall)
             }
         }
 
@@ -707,10 +773,18 @@ private fun HomeScreen(
                 }
             }
         }
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("诊断日志", style = MaterialTheme.typography.titleLarge)
+                Text("本存会在本地记录备份、校验、恢复和错误等操作事件。点击导出后可把日志保存并发送给开发者排查。日志不包含联系人内容或文件内容，不上传云端，也不读取系统 logcat。", style = MaterialTheme.typography.bodySmall)
+                Button(onClick = onExportDiagnosticLogs, enabled = !busy) { Text("收集并导出诊断日志") }
+            }
+        }
         if (busy) Text("处理进度：${progress.first} / ${progress.second}")
         Text(status, style = MaterialTheme.typography.bodyMedium)
         Text(
-            "当前源码包含文件备份、ZIP / SHA-256 完整性校验、内容预览、安全恢复，联系人 vCard 导入/导出，以及第三方应用 APK 导出、校验、整组系统安装会话；均仍待真机验证。通话记录和短信尚未实现。",
+            "当前源码包含文件备份与恢复、联系人 vCard 导入/导出、所选第三方应用 APK 导出、校验与整组系统安装会话；功能仍需逐项真机验证。联系人导入恢复尚未验收。通话记录和短信尚未实现。",
             style = MaterialTheme.typography.bodySmall
         )
     }
