@@ -60,7 +60,8 @@ object ContactsBackupEngine {
         val lines = mutableListOf("BEGIN:VCARD", "VERSION:3.0", "FN:${escape(displayName.ifBlank { "Unnamed contact" })}")
         val projection = arrayOf(ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1,
             ContactsContract.Data.DATA2, ContactsContract.Data.DATA3, ContactsContract.Data.DATA4,
-            ContactsContract.Data.DATA5)
+            ContactsContract.Data.DATA5, ContactsContract.Data.DATA7, ContactsContract.Data.DATA8,
+            ContactsContract.Data.DATA9)
         val dataCursor = resolver.query(ContactsContract.Data.CONTENT_URI, projection,
             ContactsContract.Data.CONTACT_ID + "=?", arrayOf(contactId.toString()), null)
             ?: error("无法读取联系人详细字段")
@@ -70,12 +71,21 @@ object ContactsBackupEngine {
             val d2 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA2)
             val d3 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA3)
             val d5 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA5)
+            val d7 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA7)
+            val d8 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA8)
+            val d9 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA9)
             while (cursor.moveToNext()) {
                 val mime = cursor.getString(mimeIndex)
                 val value = cursor.getString(d1).orEmpty()
                 when (mime) {
                     ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE -> {
                         lines += "N:${escape(cursor.getString(d3).orEmpty())};${escape(cursor.getString(d2).orEmpty())};${escape(cursor.getString(d5).orEmpty())};;"
+                        val phoneticFamily = cursor.getString(d9).orEmpty()
+                        val phoneticGiven = cursor.getString(d7).orEmpty()
+                        val phoneticMiddle = cursor.getString(d8).orEmpty()
+                        if (phoneticFamily.isNotBlank() || phoneticGiven.isNotBlank() || phoneticMiddle.isNotBlank()) {
+                            lines += "X-LOCALKEEP-PHONETIC-N:${escape(phoneticFamily)};${escape(phoneticGiven)};${escape(phoneticMiddle)}"
+                        }
                     }
                     ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE ->
                         if (value.isNotBlank()) {
@@ -87,8 +97,22 @@ object ContactsBackupEngine {
                             val type = emailTypeToVCard(cursor.getInt(d2))
                             lines += "EMAIL;TYPE=INTERNET,$type:${escape(value)}"
                         }
-                    ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE ->
+                    ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE -> {
                         if (value.isNotBlank()) lines += "ORG:${escape(value)}"
+                        val title = cursor.getString(d5).orEmpty()
+                        if (title.isNotBlank()) lines += "TITLE:${escape(title)}"
+                    }
+                    ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE ->
+                        if (value.isNotBlank()) lines += "NICKNAME:${escape(value)}"
+                    ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE ->
+                        if (value.isNotBlank()) lines += "URL:${escape(value)}"
+                    ContactsContract.CommonDataKinds.Im.CONTENT_ITEM_TYPE -> if (value.isNotBlank()) {
+                        val protocol = cursor.getInt(d2)
+                        val protocolName = if (protocol == ContactsContract.CommonDataKinds.Im.PROTOCOL_CUSTOM)
+                            cursor.getString(d5).orEmpty().ifBlank { "CUSTOM" }
+                        else imProtocolToName(protocol)
+                        lines += "X-LOCALKEEP-IM;PROTOCOL=${escape(protocolName)}:${escape(value)}"
+                    }
                     ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE ->
                         if (value.isNotBlank()) lines += "NOTE:${escape(value)}"
                 }
@@ -184,6 +208,13 @@ object ContactsBackupEngine {
         val phones: MutableList<Pair<String, Int>> = mutableListOf(),
         val emails: MutableList<Pair<String, Int>> = mutableListOf(),
         var organization: String = "",
+        var title: String = "",
+        var nickname: String = "",
+        var website: String = "",
+        var phoneticFamily: String = "",
+        var phoneticGiven: String = "",
+        var phoneticMiddle: String = "",
+        val imAccounts: MutableList<Pair<String, String>> = mutableListOf(),
         var note: String = ""
     )
 
@@ -235,6 +266,20 @@ object ContactsBackupEngine {
                         "TEL" -> if (value.isNotBlank()) current!!.phones += (value to phoneTypeFromVCard(header))
                         "EMAIL" -> if (value.isNotBlank()) current!!.emails += (value to emailTypeFromVCard(header))
                         "ORG" -> current!!.organization = splitEscaped(rawValue, ';').firstOrNull()?.let(::unescape).orEmpty()
+                        "TITLE" -> current!!.title = value
+                        "NICKNAME" -> current!!.nickname = value
+                        "URL" -> current!!.website = value
+                        "X-LOCALKEEP-PHONETIC-N" -> {
+                            val parts = splitEscaped(rawValue, ';')
+                            current!!.phoneticFamily = parts.getOrNull(0)?.let(::unescape).orEmpty()
+                            current!!.phoneticGiven = parts.getOrNull(1)?.let(::unescape).orEmpty()
+                            current!!.phoneticMiddle = parts.getOrNull(2)?.let(::unescape).orEmpty()
+                        }
+                        "X-LOCALKEEP-IM" -> {
+                            val protocol = Regex("(?:^|;)PROTOCOL=([^;:]+)", RegexOption.IGNORE_CASE)
+                                .find(header)?.groupValues?.getOrNull(1)?.let(::unescape).orEmpty()
+                            if (value.isNotBlank()) current!!.imAccounts += (protocol to value)
+                        }
                         "NOTE" -> current!!.note = value
                     }
                 }
@@ -263,7 +308,10 @@ object ContactsBackupEngine {
                 ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME to card.formattedName,
                 ContactsContract.CommonDataKinds.StructuredName.GIVEN_NAME to card.given,
                 ContactsContract.CommonDataKinds.StructuredName.FAMILY_NAME to card.family,
-                ContactsContract.CommonDataKinds.StructuredName.MIDDLE_NAME to card.middle
+                ContactsContract.CommonDataKinds.StructuredName.MIDDLE_NAME to card.middle,
+                ContactsContract.CommonDataKinds.StructuredName.PHONETIC_FAMILY_NAME to card.phoneticFamily,
+                ContactsContract.CommonDataKinds.StructuredName.PHONETIC_GIVEN_NAME to card.phoneticGiven,
+                ContactsContract.CommonDataKinds.StructuredName.PHONETIC_MIDDLE_NAME to card.phoneticMiddle
             ))
         }
         card.phones.distinct().forEach { (phone, type) ->
@@ -278,11 +326,48 @@ object ContactsBackupEngine {
                 ContactsContract.CommonDataKinds.Email.TYPE to type
             ))
         }
-        if (card.organization.isNotBlank()) add(ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE,
-            mapOf(ContactsContract.CommonDataKinds.Organization.COMPANY to card.organization))
+        if (card.organization.isNotBlank() || card.title.isNotBlank()) add(ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE,
+            mapOf(ContactsContract.CommonDataKinds.Organization.COMPANY to card.organization,
+                ContactsContract.CommonDataKinds.Organization.TITLE to card.title))
+        if (card.nickname.isNotBlank()) add(ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE,
+            mapOf(ContactsContract.CommonDataKinds.Nickname.NAME to card.nickname))
+        if (card.website.isNotBlank()) add(ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE,
+            mapOf(ContactsContract.CommonDataKinds.Website.URL to card.website))
+        card.imAccounts.distinct().forEach { (protocolName, account) ->
+            val protocol = imProtocolFromName(protocolName)
+            add(ContactsContract.CommonDataKinds.Im.CONTENT_ITEM_TYPE, mapOf(
+                ContactsContract.CommonDataKinds.Im.DATA to account,
+                ContactsContract.CommonDataKinds.Im.PROTOCOL to protocol.first,
+                ContactsContract.CommonDataKinds.Im.CUSTOM_PROTOCOL to protocol.second
+            ))
+        }
         if (card.note.isNotBlank()) add(ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE,
             mapOf(ContactsContract.CommonDataKinds.Note.NOTE to card.note))
         return ops
+    }
+
+    private fun imProtocolToName(protocol: Int): String = when (protocol) {
+        ContactsContract.CommonDataKinds.Im.PROTOCOL_AIM -> "AIM"
+        ContactsContract.CommonDataKinds.Im.PROTOCOL_MSN -> "MSN"
+        ContactsContract.CommonDataKinds.Im.PROTOCOL_YAHOO -> "YAHOO"
+        ContactsContract.CommonDataKinds.Im.PROTOCOL_SKYPE -> "SKYPE"
+        ContactsContract.CommonDataKinds.Im.PROTOCOL_QQ -> "QQ"
+        ContactsContract.CommonDataKinds.Im.PROTOCOL_GOOGLE_TALK -> "GOOGLE_TALK"
+        ContactsContract.CommonDataKinds.Im.PROTOCOL_ICQ -> "ICQ"
+        ContactsContract.CommonDataKinds.Im.PROTOCOL_JABBER -> "JABBER"
+        else -> "CUSTOM"
+    }
+
+    private fun imProtocolFromName(name: String): Pair<Int, String?> = when (name.uppercase(Locale.ROOT)) {
+        "AIM" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_AIM to null
+        "MSN" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_MSN to null
+        "YAHOO" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_YAHOO to null
+        "SKYPE" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_SKYPE to null
+        "QQ" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_QQ to null
+        "GOOGLE_TALK" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_GOOGLE_TALK to null
+        "ICQ" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_ICQ to null
+        "JABBER" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_JABBER to null
+        else -> ContactsContract.CommonDataKinds.Im.PROTOCOL_CUSTOM to name.ifBlank { "CUSTOM" }
     }
 
     private fun phoneTypeToVCard(type: Int): String = when (type) {
