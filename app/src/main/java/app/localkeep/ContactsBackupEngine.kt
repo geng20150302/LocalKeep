@@ -30,8 +30,10 @@ object ContactsBackupEngine {
                 while (cursor.moveToNext()) {
                     require(count < MAX_CONTACTS) { "联系人数量超过安全上限" }
                     val card = exportOne(resolver, cursor.getLong(idIndex), cursor.getString(nameIndex).orEmpty())
+                    val cardBytes = card.toByteArray(Charsets.UTF_8).size
+                    require(bytes + cardBytes <= MAX_VCARD_BYTES) { "联系人导出超过 32 MB 安全上限" }
                     writer.write(card)
-                    bytes += card.toByteArray(Charsets.UTF_8).size
+                    bytes += cardBytes
                     count++
                 }
             } ?: error("无法读取联系人数据库")
@@ -40,7 +42,7 @@ object ContactsBackupEngine {
     }
 
     private fun exportOne(resolver: ContentResolver, contactId: Long, displayName: String): String {
-        val lines = mutableListOf("BEGIN:VCARD", "VERSION:3.0", "FN:\${escape(displayName.ifBlank { "Unnamed contact" })}")
+        val lines = mutableListOf("BEGIN:VCARD", "VERSION:3.0", "FN:${escape(displayName.ifBlank { "Unnamed contact" })}")
         val projection = arrayOf(ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1,
             ContactsContract.Data.DATA2, ContactsContract.Data.DATA3, ContactsContract.Data.DATA4)
         resolver.query(ContactsContract.Data.CONTENT_URI, projection,
@@ -55,16 +57,16 @@ object ContactsBackupEngine {
                 val value = cursor.getString(d1).orEmpty()
                 when (mime) {
                     ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE -> {
-                        lines += "N:\${escape(cursor.getString(d3).orEmpty())};\${escape(cursor.getString(d2).orEmpty())};\${escape(cursor.getString(d4).orEmpty())};;"
+                        lines += "N:${escape(cursor.getString(d3).orEmpty())};${escape(cursor.getString(d2).orEmpty())};${escape(cursor.getString(d4).orEmpty())};;"
                     }
                     ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE ->
-                        if (value.isNotBlank()) lines += "TEL;TYPE=CELL:\${escape(value)}"
+                        if (value.isNotBlank()) lines += "TEL;TYPE=CELL:${escape(value)}"
                     ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE ->
-                        if (value.isNotBlank()) lines += "EMAIL;TYPE=INTERNET:\${escape(value)}"
+                        if (value.isNotBlank()) lines += "EMAIL;TYPE=INTERNET:${escape(value)}"
                     ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE ->
-                        if (value.isNotBlank()) lines += "ORG:\${escape(value)}"
+                        if (value.isNotBlank()) lines += "ORG:${escape(value)}"
                     ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE ->
-                        if (value.isNotBlank()) lines += "NOTE:\${escape(value)}"
+                        if (value.isNotBlank()) lines += "NOTE:${escape(value)}"
                 }
             }
         }
@@ -74,9 +76,17 @@ object ContactsBackupEngine {
 
     fun importVCard(context: Context, source: Uri): ImportResult {
         val raw = context.contentResolver.openInputStream(source)?.use { stream ->
-            val bytes = stream.readBytes()
-            require(bytes.size.toLong() <= MAX_VCARD_BYTES) { "联系人备份超过 32 MB 安全上限" }
-            bytes.toString(Charsets.UTF_8)
+            val output = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0L
+            while (true) {
+                val read = stream.read(buffer)
+                if (read < 0) break
+                total += read
+                require(total <= MAX_VCARD_BYTES) { "联系人备份超过 32 MB 安全上限" }
+                output.write(buffer, 0, read)
+            }
+            output.toString(Charsets.UTF_8.name())
         } ?: error("无法读取联系人备份文件")
         val cards = parseCards(raw)
         require(cards.isNotEmpty()) { "文件中没有可导入的联系人" }
