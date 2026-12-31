@@ -52,6 +52,12 @@ class AppBackupWorker(
         createNotificationChannel()
         setForeground(createForegroundInfo(0, packages.size, "准备读取 APK"))
 
+        val appLabels = runCatching {
+            AppBackupEngine.listApps(applicationContext)
+                .filter { it.packageName in packages }
+                .associate { it.packageName to it.label }
+        }.getOrDefault(emptyMap())
+
         return withContext(Dispatchers.IO) {
             val workerContext = kotlinx.coroutines.currentCoroutineContext()
             try {
@@ -60,22 +66,23 @@ class AppBackupWorker(
                 val result = AppBackupEngine.exportApks(
                     applicationContext, destination, packages,
                     onProgress = { done, total, packageName, bytes ->
+                    val appLabel = appLabels[packageName] ?: "应用"
                     setProgressAsync(
                         workDataOf(
                             KEY_DONE to done,
                             KEY_TOTAL to total,
                             KEY_BYTES to bytes,
-                            KEY_PACKAGE to packageName
+                            KEY_PACKAGE to appLabel
                         )
                     )
                     notificationManager().notify(
                         NOTIFICATION_ID,
-                        buildNotification(done, total, bytes, "正在备份 $packageName")
+                        buildNotification(done, total, bytes, "正在备份 $appLabel")
                     )
                     LocalLogStore.record(
                         applicationContext,
                         "apk_export_progress",
-                        "apps_completed=$done/$total;current_package=$packageName;source_bytes_processed=$bytes"
+                        "apps_completed=$done/$total;current_package=$packageName;current_app=$appLabel;source_bytes_processed=$bytes"
                     )
                     },
                     checkCancelled = { if (workerContext[Job]?.isActive == false) throw CancellationException("APK backup cancelled") }
