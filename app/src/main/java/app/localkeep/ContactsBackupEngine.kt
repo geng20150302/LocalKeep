@@ -312,12 +312,13 @@ object ContactsBackupEngine {
     private fun phoneTypeFromVCard(header: String): Int {
         val types = typeParameters(header)
         return when {
-            "WORK" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_WORK
-            "HOME" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_HOME
-            "PAGER" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_PAGER
+            // FAX must be checked before HOME/WORK; exported labels contain both.
             "FAX" in types && "WORK" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_FAX_WORK
             "FAX" in types && "HOME" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_FAX_HOME
             "FAX" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_OTHER
+            "WORK" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_WORK
+            "HOME" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_HOME
+            "PAGER" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_PAGER
             "VOICE" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_MAIN
             "OTHER" in types -> ContactsContract.CommonDataKinds.Phone.TYPE_OTHER
             else -> ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
