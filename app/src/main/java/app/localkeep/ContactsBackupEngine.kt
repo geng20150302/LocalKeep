@@ -154,6 +154,11 @@ object ContactsBackupEngine {
                 resolver.applyBatch(ContactsContract.AUTHORITY, operations)
                 known.addAll(keys)
                 imported++
+            } catch (error: SecurityException) {
+                // Permission revocation is not a per-contact data error: stop immediately.
+                throw error
+            } catch (error: java.util.concurrent.CancellationException) {
+                throw error
             } catch (_: Exception) {
                 // Each contact is its own provider batch: report individual failures
                 // without claiming that the whole file was imported successfully.
