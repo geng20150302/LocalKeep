@@ -937,7 +937,7 @@ private fun HomeScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(app.label, style = MaterialTheme.typography.bodyLarge)
                                 Text(
-                                    "版本 ${app.versionName.ifBlank { "未知" }} · ${app.apkCount} 个安装包文件",
+                                    "版本 ${app.versionName.ifBlank { "未知" }} · ${app.apkCount} 个安装包 · ${android.text.format.Formatter.formatFileSize(androidx.compose.ui.platform.LocalContext.current, app.apkSizeBytes)}",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
