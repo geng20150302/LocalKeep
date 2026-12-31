@@ -623,6 +623,38 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun installDirectoryApkApp(packageName: String) {
+        val source = resumableApkDirectory ?: run {
+            status = "请先选择并校验新版 APK 备份目录。"
+            return
+        }
+        if (busy) return
+        if (!packageManager.canRequestPackageInstalls()) {
+            status = "需要允许本存安装未知应用；请在系统设置中授权后，再点一次安装。"
+            runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${this@MainActivity.packageName}")))
+            }.onFailure { status = "无法打开未知应用安装权限设置，请手动为本存开启允许安装未知应用。" }
+            return
+        }
+        busy = true
+        status = "正在校验并提交 $packageName 的新版 APK 安装会话……"
+        LocalLogStore.record(this, "apk_directory_install_started", "package=$packageName")
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    AppInstallEngine.installDirectoryApp(this@MainActivity, source, packageName)
+                }
+                LocalLogStore.record(this@MainActivity, "apk_directory_install_submitted", "package=$packageName")
+                status = "已将 $packageName 的 base/split APK 作为同一安装会话提交给 Android；请按系统提示确认。"
+            } catch (error: Exception) {
+                LocalLogStore.record(this@MainActivity, "apk_directory_install_failed", error.message.orEmpty())
+                status = "新版 APK 安装提交失败：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     private fun installApkApp(packageName: String) {
         val archive = apkArchive ?: run {
             status = "请先选择并校验 APK 备份 ZIP。"
@@ -809,6 +841,7 @@ private fun HomeScreen(
     onChooseResumableApkDirectory: () -> Unit,
     onToggleDirectoryRestorePackage: (String, Boolean) -> Unit,
     onRestoreDirectoryApks: () -> Unit,
+    onInstallDirectoryApkApp: (String) -> Unit,
     onExportDiagnosticLogs: () -> Unit,
     onUploadDiagnosticLogs: (String) -> Unit
 ) {
@@ -955,6 +988,9 @@ private fun HomeScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(app.packageName)
                                 Text("版本 ${app.versionName} · ${app.artifacts.size} 个 APK", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Button(onClick = { onInstallDirectoryApkApp(app.packageName) }, enabled = !busy) {
+                                Text("安装")
                             }
                         }
                     }
