@@ -65,12 +65,12 @@ object AppInstallEngine {
                 } ?: error("无法读取 APK 备份")
                 require(restored.size == items.size) { "APK 备份不完整，未提交安装" }
 
-                val callbackIntent = Intent(context, PackageInstallStatusReceiver::class.java)
-                    .setAction(PackageInstallStatusReceiver.ACTION_INSTALL_STATUS)
-                    .putExtra(PackageInstallStatusReceiver.EXTRA_PACKAGE_NAME, packageName)
+                val callbackIntent = Intent(context, PackageInstallStatusActivity::class.java)
+                    .setAction(PackageInstallStatusActivity.ACTION_INSTALL_STATUS)
+                    .putExtra(PackageInstallStatusActivity.EXTRA_PACKAGE_NAME, packageName)
                 val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
                     if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-                val callback = PendingIntent.getBroadcast(
+                val callback = PendingIntent.getActivity(
                     context,
                     sessionId,
                     callbackIntent,
