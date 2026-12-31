@@ -134,7 +134,6 @@ object ContactsBackupEngine {
             when {
                 line.equals("BEGIN:VCARD", true) -> {
                     require(current == null) { "vCard 嵌套格式无效" }
-                    require(current == null) { "vCard 嵌套格式无效" }
                     current = VCard()
                     sawCard = true
                 }
