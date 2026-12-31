@@ -263,9 +263,9 @@ object BackupEngine {
 
     private fun parseManifest(text: String): List<ArchiveItem> {
         val lines = text.lineSequence().filter { it.isNotBlank() }.toList()
-        require(lines.firstOrNull() == "LocalKeep-Manifest\\t1") { "清单格式或版本不受支持" }
+        require(lines.firstOrNull() == "LocalKeep-Manifest\t1") { "清单格式或版本不受支持" }
         return lines.drop(1).mapIndexed { index, line ->
-            val fields = line.split('\\t')
+            val fields = line.split('\t')
             require(fields.size == 5) { "清单第 ${index + 2} 行格式错误" }
             val entry = fields[0]
             require(entry.startsWith("files/") && !entry.contains("..")) { "清单包含非法路径" }
@@ -278,7 +278,7 @@ object BackupEngine {
     }
 
     private fun safeRestoreName(value: String): String {
-        val cleaned = value.substringAfterLast('/').substringAfterLast('\\\\')
+        val cleaned = value.substringAfterLast('/').substringAfterLast('\\')
             .filterNot { it.code < 32 || it.code == 127 }
             .trim()
             .take(180)
