@@ -3,6 +3,7 @@ package app.localkeep
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import java.io.ByteArrayOutputStream
 import org.json.JSONObject
 import java.security.MessageDigest
 
@@ -47,12 +48,29 @@ object ResumableAppArchiveEngine {
         val manifestFile = jobDir.findFile("manifest.json") ?: error(
             "所选目录不是本存 APK 备份任务目录；请进入 LocalKeep-APK-任务编号 文件夹后再选择"
         )
-        require(manifestFile.isFile && manifestFile.length() in 1..MAX_MANIFEST_BYTES.toLong()) {
-            "APK 清单不存在或超过安全大小限制"
+        require(manifestFile.isFile) { "APK 清单不是普通文件" }
+        val manifestBytes = context.contentResolver.openInputStream(manifestFile.uri)?.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(output.size() + count <= MAX_MANIFEST_BYTES) {
+                    "APK 清单超过安全大小限制"
+                }
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        } ?: error("无法读取 APK 清单")
+        require(manifestBytes.isNotEmpty()) { "APK 清单为空" }
+        val raw = try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(manifestBytes)).toString()
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            error("APK 清单不是有效 UTF-8")
         }
-        val raw = context.contentResolver.openInputStream(manifestFile.uri)
-            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-            ?: error("无法读取 APK 清单")
         val json = JSONObject(raw)
         require(json.getInt("formatVersion") == FORMAT_VERSION) { "不支持的 APK 目录备份版本" }
         val jobId = json.getString("jobId")
@@ -95,7 +113,7 @@ object ResumableAppArchiveEngine {
                 val artifact = Artifact(name, size, hash)
                 val file = jobDir.findFile("apps")?.findFile(packageName)?.findFile(name)
                     ?: error("备份文件缺失：$packageName/$name")
-                require(file.isFile && file.length() == size) { "APK 文件大小不匹配：$packageName/$name" }
+                require(file.isFile) { "APK 备份条目不是普通文件：$packageName/$name" }
                 val actual = hashDocument(context, file)
                 require(actual.first == size && actual.second == hash) {
                     "APK 文件校验失败：$packageName/$name"
