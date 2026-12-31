@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
+import android.os.Build
 import java.io.BufferedInputStream
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
@@ -24,6 +25,9 @@ object AppInstallEngine {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setSize(items.sumOf { it.size })
+        if (Build.VERSION.SDK_INT >= 31) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+        }
         val sessionId = installer.createSession(params)
         var committed = false
         try {
@@ -64,11 +68,13 @@ object AppInstallEngine {
                 val callbackIntent = Intent(context, PackageInstallStatusReceiver::class.java)
                     .setAction(PackageInstallStatusReceiver.ACTION_INSTALL_STATUS)
                     .putExtra(PackageInstallStatusReceiver.EXTRA_PACKAGE_NAME, packageName)
+                val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
                 val callback = PendingIntent.getBroadcast(
                     context,
                     sessionId,
                     callbackIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                    pendingFlags
                 )
                 session.commit(callback.intentSender)
                 committed = true
