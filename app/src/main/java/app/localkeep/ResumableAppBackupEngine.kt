@@ -245,7 +245,7 @@ object ResumableAppBackupEngine {
 
     private fun readLatestCheckpoint(context: Context, jobDir: DocumentFile): JobState? {
         return jobDir.listFiles()
-            .filter { it.name?.startsWith(CHECKPOINT_PREFIX) == true && it.name.endsWith(".json") }
+            .filter { it.name?.startsWith(CHECKPOINT_PREFIX) == true && it.name?.endsWith(".json") == true }
             .sortedByDescending { it.name }
             .firstNotNullOfOrNull { file ->
                 runCatching { parseState(context.contentResolver.openInputStream(file.uri)!!.bufferedReader().use { it.readText() }) }.getOrNull()
