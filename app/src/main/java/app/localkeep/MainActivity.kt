@@ -547,6 +547,7 @@ class MainActivity : ComponentActivity() {
                 LocalLogStore.record(this@MainActivity, "apk_restore_succeeded", "apps=${result.apps};apk_files=${result.apkFiles};bytes=${result.totalBytes}")
                 status = "APK 文件恢复完成：${result.apps} 个应用、${result.apkFiles} 个 APK、${result.totalBytes} 字节。请逐个核对后通过系统安装器安装；拆分 APK 必须作为同一应用的一组安装。"
             } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
                 LocalLogStore.record(this@MainActivity, "apk_restore_failed", error.message.orEmpty())
                 status = "APK 恢复失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
@@ -628,6 +629,7 @@ class MainActivity : ComponentActivity() {
                 LocalLogStore.record(this@MainActivity, "file_restore_succeeded", "files=${result.restoredFiles};bytes=${result.totalBytes};renamed=${result.renamedFiles}")
                 status = "恢复完成：${result.restoredFiles} 个文件，${result.totalBytes} 字节；自动改名 ${result.renamedFiles} 个。"
             } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
                 LocalLogStore.record(this@MainActivity, "file_restore_failed", error.message.orEmpty())
                 status = "恢复失败：${error.message ?: error.javaClass.simpleName}。已尝试清理本次已创建的文件。"
             } finally {
