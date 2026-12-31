@@ -6,13 +6,16 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 object BackupEngine {
     data class Result(val archiveName: String, val fileCount: Int, val totalBytes: Long)
+    data class VerificationResult(val valid: Boolean, val checkedFiles: Int, val totalBytes: Long, val errors: List<String>)
 
     fun createArchive(
         context: Context,
@@ -75,6 +78,95 @@ object BackupEngine {
             output.delete()
             throw failure
         }
+    }
+
+
+    fun verifyArchive(context: Context, archive: Uri): VerificationResult {
+        val resolver = context.contentResolver
+        val payloads = linkedMapOf<String, Pair<Long, String>>()
+        var manifestText: String? = null
+        val input = resolver.openInputStream(archive) ?: error("无法读取备份文件")
+        ZipInputStream(BufferedInputStream(input)).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (entry.isDirectory) {
+                    zip.closeEntry()
+                    continue
+                }
+                if (entry.name == "manifest.tsv") {
+                    if (manifestText != null) error("备份中存在重复清单")
+                    val bytes = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val count = zip.read(buffer)
+                        if (count < 0) break
+                        if (bytes.size() + count > 2 * 1024 * 1024) error("备份清单超过安全大小限制")
+                        bytes.write(buffer, 0, count)
+                    }
+                    manifestText = bytes.toString("UTF-8")
+                } else {
+                    if (!entry.name.startsWith("files/") || entry.name.contains("..") || payloads.containsKey(entry.name)) {
+                        error("备份包含非法或重复条目：${entry.name}")
+                    }
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    var size = 0L
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val count = zip.read(buffer)
+                        if (count < 0) break
+                        digest.update(buffer, 0, count)
+                        size += count
+                    }
+                    val hash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                    payloads[entry.name] = size to hash
+                }
+                zip.closeEntry()
+            }
+        }
+
+        val manifest = manifestText ?: return VerificationResult(false, 0, 0, listOf("缺少 manifest.tsv"))
+        val lines = manifest.lineSequence().filter { it.isNotBlank() }.toList()
+        if (lines.firstOrNull() != "LocalKeep-Manifest\t1") {
+            return VerificationResult(false, 0, 0, listOf("清单格式或版本不受支持"))
+        }
+
+        val errors = mutableListOf<String>()
+        val declared = mutableSetOf<String>()
+        var checked = 0
+        var total = 0L
+        lines.drop(1).forEachIndexed { index, line ->
+            val fields = line.split('\t')
+            if (fields.size != 5) {
+                errors += "清单第 ${index + 2} 行格式错误"
+                return@forEachIndexed
+            }
+            val name = fields[0]
+            if (!name.startsWith("files/") || name.contains("..") || !declared.add(name)) {
+                errors += "清单存在非法或重复条目：$name"
+                return@forEachIndexed
+            }
+            val expectedSize = fields[3].toLongOrNull()
+            val actual = payloads[name]
+            if (expectedSize == null || actual == null) {
+                errors += "文件缺失或大小无效：$name"
+                return@forEachIndexed
+            }
+            if (expectedSize != actual.first || !fields[4].equals(actual.second, ignoreCase = true)) {
+                errors += "文件校验失败：$name"
+                return@forEachIndexed
+            }
+            try {
+                Base64.getDecoder().decode(fields[1])
+                Base64.getDecoder().decode(fields[2])
+            } catch (_: IllegalArgumentException) {
+                errors += "文件元数据编码错误：$name"
+                return@forEachIndexed
+            }
+            checked++
+            total += actual.first
+        }
+        if (declared.size != payloads.size) errors += "清单与压缩包中的文件数量不一致"
+        return VerificationResult(errors.isEmpty(), checked, total, errors)
     }
 
     private fun displayName(resolver: ContentResolver, uri: Uri): String? =
