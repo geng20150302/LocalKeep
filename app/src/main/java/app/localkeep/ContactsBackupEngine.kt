@@ -109,7 +109,7 @@ object ContactsBackupEngine {
                     ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE ->
                         if (value.isNotBlank()) lines += "URL:${escape(value)}"
                     ContactsContract.CommonDataKinds.Im.CONTENT_ITEM_TYPE -> if (value.isNotBlank()) {
-                        val protocol = cursor.getInt(d2)
+                        val protocol = cursor.getInt(d5)
                         val protocolName = if (protocol == ContactsContract.CommonDataKinds.Im.PROTOCOL_CUSTOM)
                             cursor.getString(d6).orEmpty().ifBlank { "CUSTOM" }
                         else imProtocolToName(protocol)
