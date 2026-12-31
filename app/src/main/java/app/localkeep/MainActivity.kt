@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
     private var status by mutableStateOf("请选择备份目录和文件。")
     private var busy by mutableStateOf(false)
     private var progress by mutableStateOf(0 to 0)
+    private var progressLabel by mutableStateOf("")
     private var pendingContactsAction: String? = null
 
     private val contactsPermissionRequest = registerForActivityResult(
@@ -189,6 +190,7 @@ class MainActivity : ComponentActivity() {
                         val total = work.progress.getInt(AppBackupWorker.KEY_TOTAL, pendingApkPackages.size)
                         val bytes = work.progress.getLong(AppBackupWorker.KEY_BYTES, 0L)
                         progress = done to total
+                        progressLabel = "APK 备份：${work.progress.getString(AppBackupWorker.KEY_PACKAGE) ?: "正在准备"}"
                         status = if (bytes > 0L) {
                             "后台 APK 备份进行中：$done/$total 个应用，已处理 ${bytes / (1024L * 1024L)} MB。"
                         } else "后台 APK 备份正在排队或启动……"
@@ -227,6 +229,7 @@ class MainActivity : ComponentActivity() {
                         status = status,
                         busy = busy,
                         progress = progress,
+                        progressLabel = progressLabel,
                         onChooseFolder = { folderPicker.launch(null) },
                         onChooseFiles = { mimeTypes -> sourcePicker.launch(mimeTypes) },
                         onBackup = { startBackup() },
@@ -281,6 +284,8 @@ class MainActivity : ComponentActivity() {
     private fun exportContacts(uri: Uri) {
         if (busy) return
         busy = true
+        progress = 0 to 1
+        progressLabel = "联系人备份"
         status = "正在导出联系人 vCard……"
         LocalLogStore.record(this, "contacts_export_started")
         lifecycleScope.launch {
@@ -302,6 +307,8 @@ class MainActivity : ComponentActivity() {
     private fun importContacts(uri: Uri) {
         if (busy) return
         busy = true
+        progress = 0 to 1
+        progressLabel = "联系人还原"
         status = "正在读取并导入联系人 vCard……"
         LocalLogStore.record(this, "contacts_import_started")
         lifecycleScope.launch {
@@ -403,6 +410,7 @@ class MainActivity : ComponentActivity() {
         }
         busy = true
         progress = 0 to selectedPackages.size
+        progressLabel = "APK 备份"
         status = "APK 备份任务已交给后台任务管理器；可离开此页面，通知栏会显示进度。"
         LocalLogStore.record(this, "apk_export_enqueued", "selected_apps=${selectedPackages.size}")
     }
@@ -506,6 +514,7 @@ class MainActivity : ComponentActivity() {
         if (busy) return
         busy = true
         progress = 0 to preview.apkFiles
+        progressLabel = "APK 还原"
         status = "正在恢复并重新校验 APK 文件……"
         LocalLogStore.record(this, "apk_restore_started", "apk_files=${preview.apkFiles}")
         lifecycleScope.launch {
@@ -571,6 +580,7 @@ class MainActivity : ComponentActivity() {
         if (busy) return
         busy = true
         progress = 0 to archivePreview.size
+        progressLabel = "文件还原"
         status = "正在安全恢复；同名文件会自动改名……"
         LocalLogStore.record(this, "file_restore_started", "files=${archivePreview.size}")
         lifecycleScope.launch {
@@ -652,6 +662,7 @@ class MainActivity : ComponentActivity() {
 
         busy = true
         progress = 0 to selectedSources.size
+        progressLabel = "文件备份"
         status = "正在创建本地备份……"
         LocalLogStore.record(this, "file_backup_started", "selected_files=${selectedSources.size}")
         lifecycleScope.launch {
@@ -680,6 +691,7 @@ private fun HomeScreen(
     status: String,
     busy: Boolean,
     progress: Pair<Int, Int>,
+    progressLabel: String,
     onChooseFolder: () -> Unit,
     onChooseFiles: (Array<String>) -> Unit,
     onBackup: () -> Unit,
@@ -724,10 +736,26 @@ private fun HomeScreen(
             it.label.lowercase().contains(query) || it.packageName.lowercase().contains(query)
         }
     }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Column(Modifier.fillMaxSize()) {
+        if (busy || progressLabel.isNotBlank()) {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (busy) "正在处理 · $progressLabel" else progressLabel, style = MaterialTheme.typography.titleSmall)
+                        Text(if (progress.second > 0) "${(progress.first * 100 / progress.second).coerceIn(0, 100)}%" else "准备中", style = MaterialTheme.typography.labelLarge)
+                    }
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { if (progress.second > 0) (progress.first.toFloat() / progress.second).coerceIn(0f, 1f) else 0f },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("${progress.first} / ${progress.second} 项", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("本存", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
             Text("让重要数据，始终有备份。", style = MaterialTheme.typography.titleMedium)
@@ -974,5 +1002,6 @@ private fun HomeScreen(
             "当前已提供联系人 vCard、所选应用 APK、媒体及普通文件备份入口；通话记录和短信仍在开发中。所有恢复功能均需逐项真机验证。",
             style = MaterialTheme.typography.bodySmall
         )
+        }
     }
 }
