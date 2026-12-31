@@ -97,7 +97,7 @@ class MainActivity : ComponentActivity() {
         BackupCategory("联系人", "支持 vCard 联系人导出与导入；需单独授权。", true),
         BackupCategory("通话记录", "尚未接入；受系统权限及默认拨号器角色限制。", false),
         BackupCategory("短信", "尚未接入；受默认短信应用角色及系统限制。", false),
-        BackupCategory("App 安装包与清单", "支持第三方启动器应用 APK 导出；不包含应用私有数据。", true)
+        BackupCategory("App 安装包与清单", "支持 APK 导出、校验及按应用整组提交系统安装；需用户确认。", true)
     )
 
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -527,7 +527,7 @@ private fun HomeScreen(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("App 安装包备份", style = MaterialTheme.typography.titleLarge)
-                Text("导出可见的第三方启动器应用 APK（含拆分 APK）和版本清单。不会备份应用私有数据、登录状态或系统受保护数据；恢复时需手动安装并由 Android 确认。", style = MaterialTheme.typography.bodySmall)
+                Text("导出可见的第三方启动器应用 APK（含拆分 APK）和版本清单。可将同一应用的 base / split APK 作为一个系统安装会话提交；需在系统设置允许本存安装未知应用，并由 Android 最终确认。不会备份应用私有数据或登录状态。", style = MaterialTheme.typography.bodySmall)
                 Button(onClick = onBackupApps, enabled = !busy) { Text("导出已安装应用 APK") }
                 Button(onClick = onChooseApkArchive, enabled = !busy) { Text("选择 APK 备份 ZIP 并校验") }
                 if (apkPreview != null) {
@@ -611,7 +611,7 @@ private fun HomeScreen(
         if (busy) Text("处理进度：${progress.first} / ${progress.second}")
         Text(status, style = MaterialTheme.typography.bodyMedium)
         Text(
-            "当前源码包含文件备份、ZIP / SHA-256 完整性校验、内容预览、安全恢复，以及联系人 vCard 导入/导出、第三方应用 APK 导出源码；这些功能仍待真机验证。通话记录和短信尚未实现。",
+            "当前源码包含文件备份、ZIP / SHA-256 完整性校验、内容预览、安全恢复，联系人 vCard 导入/导出，以及第三方应用 APK 导出、校验、整组系统安装会话；均仍待真机验证。通话记录和短信尚未实现。",
             style = MaterialTheme.typography.bodySmall
         )
     }
