@@ -46,8 +46,7 @@ object AppBackupEngine {
                     val packageInfo = context.packageManager.getPackageInfo(packageName, 0)
                     val label = context.packageManager.getApplicationLabel(app).toString()
                     val versionName = packageInfo.versionName.orEmpty()
-                    val versionCode = if (Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode
-                        else @Suppress("DEPRECATION") packageInfo.versionCode.toLong()
+                    val versionCode = packageVersionCode(packageInfo)
                     val apkPaths = listOfNotNull(app.sourceDir) + app.splitSourceDirs.orEmpty()
                     require(apkPaths.isNotEmpty()) { "应用 $packageName 没有可访问的 APK 路径" }
                     apkPaths.forEachIndexed { apkIndex, path ->
@@ -93,6 +92,10 @@ object AppBackupEngine {
             throw IllegalStateException("APK 备份失败；已尝试清理不完整文件：${failure.message ?: failure.javaClass.simpleName}", failure)
         }
     }
+
+    @Suppress("DEPRECATION")
+    private fun packageVersionCode(info: android.content.pm.PackageInfo): Long =
+        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
 
     @Suppress("DEPRECATION")
     private fun launcherApplications(context: Context): List<ApplicationInfo> {
