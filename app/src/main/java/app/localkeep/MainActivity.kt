@@ -330,11 +330,11 @@ class MainActivity : ComponentActivity() {
                         LocalLogStore.record(
                             this@MainActivity,
                             "apk_export_progress",
-                            "apps_completed=$done/$total;current_package=$packageName;bytes_written=$bytes"
+                            "apps_completed=$done/$total;current_package=$packageName;source_bytes_processed=$bytes"
                         )
                         runOnUiThread {
                             progress = done to total
-                            status = "正在导出 APK：$done/$total 个应用，已写入 ${bytes / (1024L * 1024L)} MB……"
+                            status = "正在导出 APK：$done/$total 个应用，已处理 ${bytes / (1024L * 1024L)} MB……"
                         }
                     }
                 }
