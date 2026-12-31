@@ -177,6 +177,14 @@ object ContactsBackupEngine {
             val keys = (card.phones.map { "p:" + normalize(it.first) } +
                 card.emails.map { "e:" + it.first.trim().lowercase(Locale.ROOT) })
                 .filter { it.length > 2 }
+                .ifEmpty {
+                    val name = normalizeText(card.formattedName.ifBlank {
+                        listOf(card.given, card.middle, card.family).filter { it.isNotBlank() }.joinToString(" ")
+                    })
+                    if (name.isBlank()) emptyList() else listOf(
+                        "n:$name|o:${normalizeText(card.organization)}|t:${normalizeText(card.title)}"
+                    )
+                }
             if (keys.any { it in known }) {
                 skipped++
             } else {
@@ -451,10 +459,39 @@ object ContactsBackupEngine {
                 }
             }
         }
+        data class NameParts(var name: String = "", var organization: String = "", var title: String = "")
+        val nameParts = mutableMapOf<Long, NameParts>()
+        val dataCursor = resolver.query(ContactsContract.Data.CONTENT_URI,
+            arrayOf(ContactsContract.Data.CONTACT_ID, ContactsContract.Data.MIMETYPE,
+                ContactsContract.Data.DATA1, ContactsContract.Data.DATA4), null, null, null)
+            ?: error("无法读取现有联系人姓名，已停止导入以避免重复")
+        dataCursor.use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(0)
+                val parts = nameParts.getOrPut(id) { NameParts() }
+                when (cursor.getString(1)) {
+                    ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE ->
+                        parts.name = cursor.getString(2).orEmpty()
+                    ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE -> {
+                        parts.organization = cursor.getString(2).orEmpty()
+                        parts.title = cursor.getString(3).orEmpty()
+                    }
+                }
+            }
+        }
+        nameParts.values.forEach { parts ->
+            val name = normalizeText(parts.name)
+            if (name.isNotBlank()) {
+                keys += "n:$name|o:${normalizeText(parts.organization)}|t:${normalizeText(parts.title)}"
+            }
+        }
         return keys
     }
 
     private fun normalize(value: String): String = value.filter { it.isDigit() }
+    private fun normalizeText(value: String): String = value.trim()
+        .lowercase(Locale.ROOT).filterNot { it.isWhitespace() }
+
 
     private fun escape(value: String): String = value.replace("\\", "\\\\")
         .replace("\r\n", "\n").replace("\r", "\n")
