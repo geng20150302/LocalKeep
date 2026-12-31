@@ -132,10 +132,13 @@ object AppBackupEngine {
                     zip.flush()
                     onProgress(index + 1, apps.size, packageName, totalBytes)
                 }
+                checkCancelled()
                 zip.putNextEntry(ZipEntry("manifest.tsv"))
                 zip.write(manifest.toString().toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
+                checkCancelled()
             }
+            checkCancelled()
             return Result(apps.size, apkCount, totalBytes)
         } catch (failure: Exception) {
             runCatching { android.provider.DocumentsContract.deleteDocument(resolver, destination) }
