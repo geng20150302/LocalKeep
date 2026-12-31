@@ -21,6 +21,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +46,10 @@ class MainActivity : ComponentActivity() {
     private var apkArchive by mutableStateOf<Uri?>(null)
     private var apkRestoreFolder by mutableStateOf<Uri?>(null)
     private var apkPreview by mutableStateOf<AppArchiveEngine.Preview?>(null)
+    private var availableApps by mutableStateOf<List<AppBackupEngine.AppCandidate>>(emptyList())
+    private var selectedAppPackages by mutableStateOf<Set<String>>(emptySet())
+    private var apkSearch by mutableStateOf("")
+    private var pendingApkPackages: Set<String> = emptySet()
     private var sources by mutableStateOf<List<Uri>>(emptyList())
     private var status by mutableStateOf("请选择备份目录和文件。")
     private var busy by mutableStateOf(false)
@@ -80,7 +86,11 @@ class MainActivity : ComponentActivity() {
 
     private val appBackupPicker = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
-    ) { uri -> if (uri != null) exportApps(uri) }
+    ) { uri -> if (uri != null) exportApps(uri, pendingApkPackages) }
+
+    private val diagnosticLogPicker = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri -> if (uri != null) exportDiagnosticLogs(uri) }
 
     private val apkArchivePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) previewApkArchive(uri)
@@ -181,13 +191,27 @@ class MainActivity : ComponentActivity() {
                         onRestore = { startRestore() },
                         onExportContacts = { requestContactsAccess("export") },
                         onImportContacts = { requestContactsAccess("import") },
-                        onBackupApps = { if (!busy) appBackupPicker.launch("LocalKeep-Apps.zip") },
+                        onLoadApps = { loadApps() },
+                        availableApps = availableApps,
+                        selectedAppPackages = selectedAppPackages,
+                        apkSearch = apkSearch,
+                        onApkSearchChange = { apkSearch = it },
+                        onToggleApp = { packageName, checked ->
+                            selectedAppPackages = if (checked) selectedAppPackages + packageName
+                                else selectedAppPackages - packageName
+                        },
+                        onSelectFilteredApps = { packages ->
+                            selectedAppPackages = selectedAppPackages + packages
+                        },
+                        onClearSelectedApps = { selectedAppPackages = emptySet() },
+                        onBackupApps = { chooseApkBackupDestination() },
                         apkPreview = apkPreview,
                         apkRestoreFolder = apkRestoreFolder,
                         onChooseApkArchive = { if (!busy) apkArchivePicker.launch(arrayOf("application/zip", "*/*")) },
                         onChooseApkRestoreFolder = { if (!busy) apkRestoreFolderPicker.launch(null) },
                         onRestoreApks = { restoreApks() },
-                        onInstallApkApp = { packageName -> installApkApp(packageName) }
+                        onInstallApkApp = { packageName -> installApkApp(packageName) },
+                        onExportDiagnosticLogs = { if (!busy) diagnosticLogPicker.launch("LocalKeep-Diagnostics.txt") }
                     )
                 }
             }
@@ -241,21 +265,79 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun exportApps(uri: Uri) {
+    private fun loadApps() {
         if (busy) return
         busy = true
-        progress = 0 to 0
-        status = "正在导出已安装应用 APK……"
+        status = "正在读取可备份的第三方应用列表……"
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    AppBackupEngine.exportApks(this@MainActivity, uri) { done, total ->
+                    AppBackupEngine.listApps(this@MainActivity)
+                }
+                availableApps = result
+                selectedAppPackages = emptySet()
+                LocalLogStore.record(this@MainActivity, "apk_app_list_loaded", "count=${result.size}")
+                status = "已发现 ${result.size} 个可备份应用；请勾选需要导出的项目。"
+            } catch (error: Exception) {
+                LocalLogStore.record(this@MainActivity, "apk_app_list_failed", error.message.orEmpty())
+                status = "读取应用列表失败：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun chooseApkBackupDestination() {
+        if (busy) return
+        if (selectedAppPackages.isEmpty()) {
+            status = "请先加载应用列表并至少勾选一个应用。"
+            return
+        }
+        pendingApkPackages = selectedAppPackages.toSet()
+        appBackupPicker.launch("LocalKeep-Selected-Apps.zip")
+    }
+
+    private fun exportApps(uri: Uri, selectedPackages: Set<String>) {
+        if (busy) return
+        if (selectedPackages.isEmpty()) {
+            status = "没有选择要备份的应用。"
+            return
+        }
+        busy = true
+        progress = 0 to selectedPackages.size
+        status = "正在导出所选的 ${selectedPackages.size} 个应用 APK……"
+        LocalLogStore.record(this, "apk_export_started", "selected_apps=${selectedPackages.size}")
+        lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    AppBackupEngine.exportApks(this@MainActivity, uri, selectedPackages) { done, total ->
                         runOnUiThread { progress = done to total }
                     }
                 }
-                status = "APK 备份完成：${result.appCount} 个应用，${result.apkCount} 个 APK，${result.totalBytes} 字节。安装时需逐个由系统确认；不含应用私有数据。"
+                LocalLogStore.record(this@MainActivity, "apk_export_succeeded",
+                    "apps=${result.appCount};apk_files=${result.apkCount};bytes=${result.totalBytes}")
+                status = "APK 备份完成：所选 ${result.appCount} 个应用，${result.apkCount} 个 APK，${result.totalBytes} 字节。未设置总大小上限；实际受目标存储空间限制。不含应用私有数据。"
             } catch (error: Exception) {
-                status = "APK 备份失败：${error.message ?: error.javaClass.simpleName}"
+                LocalLogStore.record(this@MainActivity, "apk_export_failed", error.message.orEmpty())
+                status = "APK 备份失败：${error.message ?: error.javaClass.simpleName}。可导出诊断日志供排查。"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun exportDiagnosticLogs(uri: Uri) {
+        if (busy) return
+        busy = true
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    LocalLogStore.record(this@MainActivity, "diagnostic_log_export_requested")
+                    LocalLogStore.export(this@MainActivity, uri)
+                }
+                status = "诊断日志已导出到你选择的位置；文件只包含本存自身的操作事件，不含系统 logcat。"
+            } catch (error: Exception) {
+                status = "诊断日志导出失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 busy = false
             }
@@ -265,6 +347,7 @@ class MainActivity : ComponentActivity() {
     private fun previewApkArchive(uri: Uri) {
         if (busy) return
         busy = true
+        LocalLogStore.record(this, "apk_archive_validation_started")
         status = "正在校验 APK 备份包……"
         lifecycleScope.launch {
             try {
@@ -273,10 +356,13 @@ class MainActivity : ComponentActivity() {
                 }
                 apkArchive = uri
                 apkPreview = result
+                LocalLogStore.record(this@MainActivity, "apk_archive_validation_succeeded",
+                    "apps=${result.apps};apk_files=${result.apkFiles};bytes=${result.totalBytes}")
                 status = "APK 备份校验通过：${result.apps} 个应用、${result.apkFiles} 个 APK、${result.totalBytes} 字节。"
             } catch (error: Exception) {
                 apkArchive = null
                 apkPreview = null
+                LocalLogStore.record(this@MainActivity, "apk_archive_validation_failed", error.message.orEmpty())
                 status = "APK 备份无效：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 busy = false
