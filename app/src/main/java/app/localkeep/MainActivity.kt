@@ -701,6 +701,8 @@ private fun HomeScreen(
             it.label.lowercase().contains(query) || it.packageName.lowercase().contains(query)
         }
     }
+    var visibleApkAppCount by remember(availableApps, apkSearch) { mutableStateOf(100) }
+    val visibleApkApps = filteredApps.take(visibleApkAppCount)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -780,7 +782,7 @@ private fun HomeScreen(
                             Text("清空选择")
                         }
                     }
-                    filteredApps.take(100).forEach { app ->
+                    visibleApkApps.forEach { app ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
@@ -799,8 +801,17 @@ private fun HomeScreen(
                             }
                         }
                     }
-                    if (filteredApps.size > 100) {
-                        Text("当前筛选结果共 ${filteredApps.size} 个，仅显示前 100 个；可继续输入名称或包名缩小范围。", style = MaterialTheme.typography.bodySmall)
+                    if (filteredApps.isNotEmpty()) {
+                        Text("当前显示 ${visibleApkApps.size} / ${filteredApps.size} 个；已选择项不会因搜索或分页而取消。", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (visibleApkApps.size < filteredApps.size) {
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = { visibleApkAppCount = (visibleApkAppCount + 100).coerceAtMost(filteredApps.size) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("继续显示（再加载 100 个）")
+                        }
                     }
                     Button(
                         onClick = onBackupApps,
