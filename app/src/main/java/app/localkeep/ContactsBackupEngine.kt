@@ -60,8 +60,8 @@ object ContactsBackupEngine {
         val lines = mutableListOf("BEGIN:VCARD", "VERSION:3.0", "FN:${escape(displayName.ifBlank { "Unnamed contact" })}")
         val projection = arrayOf(ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1,
             ContactsContract.Data.DATA2, ContactsContract.Data.DATA3, ContactsContract.Data.DATA4,
-            ContactsContract.Data.DATA5, ContactsContract.Data.DATA7, ContactsContract.Data.DATA8,
-            ContactsContract.Data.DATA9)
+            ContactsContract.Data.DATA4, ContactsContract.Data.DATA5, ContactsContract.Data.DATA6,
+            ContactsContract.Data.DATA7, ContactsContract.Data.DATA8, ContactsContract.Data.DATA9)
         val dataCursor = resolver.query(ContactsContract.Data.CONTENT_URI, projection,
             ContactsContract.Data.CONTACT_ID + "=?", arrayOf(contactId.toString()), null)
             ?: error("无法读取联系人详细字段")
@@ -70,7 +70,9 @@ object ContactsBackupEngine {
             val d1 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA1)
             val d2 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA2)
             val d3 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA3)
+            val d4 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA4)
             val d5 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA5)
+            val d6 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA6)
             val d7 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA7)
             val d8 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA8)
             val d9 = cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA9)
@@ -99,7 +101,7 @@ object ContactsBackupEngine {
                         }
                     ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE -> {
                         if (value.isNotBlank()) lines += "ORG:${escape(value)}"
-                        val title = cursor.getString(d5).orEmpty()
+                        val title = cursor.getString(d4).orEmpty()
                         if (title.isNotBlank()) lines += "TITLE:${escape(title)}"
                     }
                     ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE ->
@@ -109,7 +111,7 @@ object ContactsBackupEngine {
                     ContactsContract.CommonDataKinds.Im.CONTENT_ITEM_TYPE -> if (value.isNotBlank()) {
                         val protocol = cursor.getInt(d2)
                         val protocolName = if (protocol == ContactsContract.CommonDataKinds.Im.PROTOCOL_CUSTOM)
-                            cursor.getString(d5).orEmpty().ifBlank { "CUSTOM" }
+                            cursor.getString(d6).orEmpty().ifBlank { "CUSTOM" }
                         else imProtocolToName(protocol)
                         lines += "X-LOCALKEEP-IM;PROTOCOL=${escape(protocolName)}:${escape(value)}"
                     }
@@ -337,8 +339,8 @@ object ContactsBackupEngine {
             val protocol = imProtocolFromName(protocolName)
             add(ContactsContract.CommonDataKinds.Im.CONTENT_ITEM_TYPE, mapOf(
                 ContactsContract.CommonDataKinds.Im.DATA to account,
-                ContactsContract.CommonDataKinds.Im.PROTOCOL to protocol.first,
-                ContactsContract.CommonDataKinds.Im.CUSTOM_PROTOCOL to protocol.second
+                ContactsContract.CommonDataKinds.Im.PROTOCOL to ContactsContract.CommonDataKinds.Im.PROTOCOL_CUSTOM,
+                ContactsContract.CommonDataKinds.Im.CUSTOM_PROTOCOL to protocolName.ifBlank { "CUSTOM" }
             ))
         }
         if (card.note.isNotBlank()) add(ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE,
@@ -358,17 +360,7 @@ object ContactsBackupEngine {
         else -> "CUSTOM"
     }
 
-    private fun imProtocolFromName(name: String): Pair<Int, String?> = when (name.uppercase(Locale.ROOT)) {
-        "AIM" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_AIM to null
-        "MSN" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_MSN to null
-        "YAHOO" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_YAHOO to null
-        "SKYPE" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_SKYPE to null
-        "QQ" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_QQ to null
-        "GOOGLE_TALK" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_GOOGLE_TALK to null
-        "ICQ" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_ICQ to null
-        "JABBER" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_JABBER to null
-        else -> ContactsContract.CommonDataKinds.Im.PROTOCOL_CUSTOM to name.ifBlank { "CUSTOM" }
-    }
+    private fun imProtocolFromName(name: String): String = name.ifBlank { "CUSTOM" }
 
     private fun phoneTypeToVCard(type: Int): String = when (type) {
         ContactsContract.CommonDataKinds.Phone.TYPE_HOME -> "HOME"
