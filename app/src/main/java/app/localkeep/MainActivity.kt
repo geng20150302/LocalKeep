@@ -61,6 +61,9 @@ class MainActivity : ComponentActivity() {
     private var apkArchive by mutableStateOf<Uri?>(null)
     private var apkRestoreFolder by mutableStateOf<Uri?>(null)
     private var apkPreview by mutableStateOf<AppArchiveEngine.Preview?>(null)
+    private var resumableApkDirectory by mutableStateOf<Uri?>(null)
+    private var resumableApkPreview by mutableStateOf<ResumableAppArchiveEngine.Preview?>(null)
+    private var selectedDirectoryRestorePackages by mutableStateOf<Set<String>>(emptySet())
     private var availableApps by mutableStateOf<List<AppBackupEngine.AppCandidate>>(emptyList())
     private var selectedAppPackages by mutableStateOf<Set<String>>(emptySet())
     private var apkSearch by mutableStateOf("")
@@ -103,6 +106,12 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri -> if (uri != null) enqueueAppBackup(uri, pendingApkPackages) }
 
+    private val resumableApkBackupFolderPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) enqueueResumableAppBackup(uri, pendingApkPackages)
+    }
+
     private val diagnosticLogPicker = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
     ) { uri -> if (uri != null) exportDiagnosticLogs(uri) }
@@ -115,6 +124,20 @@ class MainActivity : ComponentActivity() {
         if (uri != null) {
             apkRestoreFolder = uri
             status = "APK 恢复目录已选择。"
+        }
+    }
+
+    private val resumableApkDirectoryPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val granted = runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }.isSuccess
+            if (granted) previewResumableApkDirectory(uri)
+            else status = "无法持久读取所选目录，请重新选择备份任务目录。"
         }
     }
 
@@ -196,7 +219,14 @@ class MainActivity : ComponentActivity() {
                         val apps = work.outputData.getInt(AppBackupWorker.KEY_RESULT_APPS, 0)
                         val apks = work.outputData.getInt(AppBackupWorker.KEY_RESULT_APKS, 0)
                         val bytes = work.outputData.getLong(AppBackupWorker.KEY_RESULT_BYTES, 0L)
-                        if (apps > 0) status = "APK 备份完成：$apps 个应用，$apks 个 APK，$bytes 字节。"
+                        val failed = work.outputData.getInt(AppBackupWorker.KEY_RESULT_FAILED, 0)
+                        if (apps > 0 || failed > 0) {
+                            status = if (failed > 0) {
+                                "APK 备份部分完成：成功 $apps 个应用，失败 $failed 个，已保存 $apks 个 APK（处理 $bytes 字节）。可查看诊断日志定位失败项。"
+                            } else {
+                                "APK 备份完成：$apps 个应用，$apks 个 APK，$bytes 字节。"
+                            }
+                        }
                     }
                     WorkInfo.State.FAILED -> {
                         busy = false
@@ -257,6 +287,15 @@ class MainActivity : ComponentActivity() {
                         onChooseApkRestoreFolder = { if (!busy) apkRestoreFolderPicker.launch(null) },
                         onRestoreApks = { restoreApks() },
                         onInstallApkApp = { packageName -> installApkApp(packageName) },
+                        resumableApkPreview = resumableApkPreview,
+                        selectedDirectoryRestorePackages = selectedDirectoryRestorePackages,
+                        onChooseResumableApkDirectory = { if (!busy) resumableApkDirectoryPicker.launch(null) },
+                        onToggleDirectoryRestorePackage = { packageName, checked ->
+                            selectedDirectoryRestorePackages = if (checked) selectedDirectoryRestorePackages + packageName
+                                else selectedDirectoryRestorePackages - packageName
+                        },
+                        onRestoreDirectoryApks = { restoreDirectoryApks() },
+                        onInstallDirectoryApkApp = { packageName -> installDirectoryApkApp(packageName) },
                         onExportDiagnosticLogs = { if (!busy) diagnosticLogPicker.launch("LocalKeep-Diagnostics.txt") },
                         onUploadDiagnosticLogs = { token -> uploadDiagnosticLogs(token) }
                     )
@@ -347,7 +386,40 @@ class MainActivity : ComponentActivity() {
             return
         }
         pendingApkPackages = selectedAppPackages.toSet()
-        appBackupPicker.launch("LocalKeep-Selected-Apps.zip")
+        resumableApkBackupFolderPicker.launch(null)
+    }
+
+    private fun enqueueResumableAppBackup(treeUri: Uri, selectedPackages: Set<String>) {
+        if (selectedPackages.isEmpty()) {
+            status = "没有选择要备份的应用。"
+            return
+        }
+        val jobId = java.util.UUID.randomUUID().toString()
+        val granted = runCatching {
+            contentResolver.takePersistableUriPermission(
+                treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }.isSuccess
+        if (!granted) {
+            status = "系统未授予目录长期读写权限，请重新选择可授权的备份目录。"
+            return
+        }
+        val request = OneTimeWorkRequestBuilder<AppBackupWorker>()
+            .setInputData(workDataOf(
+                AppBackupWorker.KEY_DESTINATION to treeUri.toString(),
+                AppBackupWorker.KEY_PACKAGES to selectedPackages.toTypedArray(),
+                AppBackupWorker.KEY_JOB_ID to jobId
+            ))
+            .addTag(AppBackupWorker.WORK_TAG)
+            .build()
+        WorkManager.getInstance(this).enqueueUniqueWork(
+            AppBackupWorker.UNIQUE_WORK_NAME, ExistingWorkPolicy.KEEP, request
+        )
+        busy = true
+        progress = 0 to selectedPackages.size
+        status = "已创建可续传 APK 备份任务；目标目录：${treeUri.lastPathSegment ?: "已选择目录"}。"
+        LocalLogStore.record(this, "apk_resumable_export_enqueued",
+            "job_id=$jobId;selected_apps=${selectedPackages.size}")
     }
 
     private fun enqueueAppBackup(uri: Uri, selectedPackages: Set<String>) {
@@ -470,6 +542,63 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun previewResumableApkDirectory(uri: Uri) {
+        if (busy) return
+        busy = true
+        status = "正在校验新版 APK 目录备份和全部文件哈希……"
+        lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    ResumableAppArchiveEngine.preview(this@MainActivity, uri)
+                }
+                resumableApkDirectory = uri
+                resumableApkPreview = result
+                selectedDirectoryRestorePackages = result.apps.map { it.packageName }.toSet()
+                LocalLogStore.record(this@MainActivity, "apk_directory_validation_succeeded",
+                    "job_id=${result.jobId};apps=${result.apps.size};apk_files=${result.apkFiles};bytes=${result.totalBytes};failed=${result.failedPackages.size}")
+                status = "新版目录备份校验通过：${result.apps.size} 个可恢复应用、${result.apkFiles} 个 APK、${result.failedPackages.size} 个原备份失败应用。"
+            } catch (error: Exception) {
+                resumableApkDirectory = null
+                resumableApkPreview = null
+                selectedDirectoryRestorePackages = emptySet()
+                LocalLogStore.record(this@MainActivity, "apk_directory_validation_failed", error.message.orEmpty())
+                status = "新版目录备份无效：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun restoreDirectoryApks() {
+        val source = resumableApkDirectory ?: run { status = "请先选择并校验新版 APK 备份目录。"; return }
+        val target = apkRestoreFolder ?: run { status = "请先选择 APK 恢复目标目录。"; return }
+        val preview = resumableApkPreview ?: run { status = "请先校验新版 APK 备份目录。"; return }
+        val selected = selectedDirectoryRestorePackages
+        if (selected.isEmpty()) { status = "请至少勾选一个应用恢复。"; return }
+        if (busy) return
+        busy = true
+        progress = 0 to selected.size
+        status = "正在恢复所选应用，并逐个复核 APK 哈希……"
+        LocalLogStore.record(this, "apk_directory_restore_started", "job_id=${preview.jobId};selected_apps=${selected.size}")
+        lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    ResumableAppArchiveEngine.restore(this@MainActivity, source, target, selected) { done, total ->
+                        runOnUiThread { progress = done to total }
+                    }
+                }
+                LocalLogStore.record(this@MainActivity, "apk_directory_restore_succeeded",
+                    "apps=${result.apps};apk_files=${result.apkFiles};bytes=${result.totalBytes}")
+                status = "新版 APK 恢复完成：${result.apps} 个应用、${result.apkFiles} 个 APK、${result.totalBytes} 字节。文件已恢复到所选目录；安装仍需系统确认。"
+            } catch (error: Exception) {
+                LocalLogStore.record(this@MainActivity, "apk_directory_restore_failed", error.message.orEmpty())
+                status = "新版 APK 恢复失败：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     private fun restoreApks() {
         val archive = apkArchive ?: return
         val target = apkRestoreFolder ?: run {
@@ -497,6 +626,38 @@ class MainActivity : ComponentActivity() {
             } catch (error: Exception) {
                 LocalLogStore.record(this@MainActivity, "apk_restore_failed", error.message.orEmpty())
                 status = "APK 恢复失败：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun installDirectoryApkApp(packageName: String) {
+        val source = resumableApkDirectory ?: run {
+            status = "请先选择并校验新版 APK 备份目录。"
+            return
+        }
+        if (busy) return
+        if (!packageManager.canRequestPackageInstalls()) {
+            status = "需要允许本存安装未知应用；请在系统设置中授权后，再点一次安装。"
+            runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${this@MainActivity.packageName}")))
+            }.onFailure { status = "无法打开未知应用安装权限设置，请手动为本存开启允许安装未知应用。" }
+            return
+        }
+        busy = true
+        status = "正在校验并提交 $packageName 的新版 APK 安装会话……"
+        LocalLogStore.record(this, "apk_directory_install_started", "package=$packageName")
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    AppInstallEngine.installDirectoryApp(this@MainActivity, source, packageName)
+                }
+                LocalLogStore.record(this@MainActivity, "apk_directory_install_submitted", "package=$packageName")
+                status = "已将 $packageName 的 base/split APK 作为同一安装会话提交给 Android；请按系统提示确认。"
+            } catch (error: Exception) {
+                LocalLogStore.record(this@MainActivity, "apk_directory_install_failed", error.message.orEmpty())
+                status = "新版 APK 安装提交失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 busy = false
             }
@@ -684,6 +845,12 @@ private fun HomeScreen(
     onChooseApkRestoreFolder: () -> Unit,
     onRestoreApks: () -> Unit,
     onInstallApkApp: (String) -> Unit,
+    resumableApkPreview: ResumableAppArchiveEngine.Preview?,
+    selectedDirectoryRestorePackages: Set<String>,
+    onChooseResumableApkDirectory: () -> Unit,
+    onToggleDirectoryRestorePackage: (String, Boolean) -> Unit,
+    onRestoreDirectoryApks: () -> Unit,
+    onInstallDirectoryApkApp: (String) -> Unit,
     onExportDiagnosticLogs: () -> Unit,
     onUploadDiagnosticLogs: (String) -> Unit
 ) {
@@ -806,11 +973,42 @@ private fun HomeScreen(
                         onClick = onBackupApps,
                         enabled = !busy && selectedAppPackages.isNotEmpty(),
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("导出所选应用 APK（${selectedAppPackages.size}）") }
+                    ) { Text("备份所选应用到目录（${selectedAppPackages.size}）") }
                 } else {
                     Text("尚未加载应用列表；不会默认选择或备份全部应用。", style = MaterialTheme.typography.bodySmall)
                 }
-                Button(onClick = onChooseApkArchive, enabled = !busy) { Text("选择 APK 备份 ZIP 并校验") }
+                Button(onClick = onChooseApkArchive, enabled = !busy) { Text("选择旧版 APK ZIP 并校验") }
+                Button(onClick = onChooseResumableApkDirectory, enabled = !busy) {
+                    Text("选择新版可续传 APK 目录备份")
+                }
+                Text("选择时请进入 LocalKeep-APK-任务编号 文件夹并确认使用该文件夹（不是它的上一级目录）。", style = MaterialTheme.typography.bodySmall)
+                if (resumableApkPreview != null) {
+                    Text("新版目录校验通过：任务 ${resumableApkPreview.jobId}；${resumableApkPreview.apps.size} 个可恢复应用、${resumableApkPreview.apkFiles} 个 APK、${resumableApkPreview.totalBytes} 字节。")
+                    if (resumableApkPreview.failedPackages.isNotEmpty()) {
+                        Text("原备份失败的应用：${resumableApkPreview.failedPackages.joinToString()}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("选择要恢复的应用（默认全选可恢复项）", style = MaterialTheme.typography.titleSmall)
+                    resumableApkPreview.apps.forEach { app ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Checkbox(
+                                checked = app.packageName in selectedDirectoryRestorePackages,
+                                onCheckedChange = { onToggleDirectoryRestorePackage(app.packageName, it) },
+                                enabled = !busy
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(app.packageName)
+                                Text("版本 ${app.versionName} · ${app.artifacts.size} 个 APK", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Button(onClick = { onInstallDirectoryApkApp(app.packageName) }, enabled = !busy) {
+                                Text("安装")
+                            }
+                        }
+                    }
+                    Text("已选 ${selectedDirectoryRestorePackages.size} / ${resumableApkPreview.apps.size} 个应用")
+                    Button(onClick = onRestoreDirectoryApks, enabled = !busy && selectedDirectoryRestorePackages.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                        Text("恢复所选新版 APK（不自动安装）")
+                    }
+                }
                 if (apkPreview != null) {
                     Text("校验通过：${apkPreview.apps} 个应用，${apkPreview.apkFiles} 个 APK，${apkPreview.totalBytes} 字节。")
                     apkPreview.items.take(6).forEach { item ->
