@@ -35,6 +35,9 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var destination by mutableStateOf<Uri?>(null)
+    private var restoreDestination by mutableStateOf<Uri?>(null)
+    private var archiveToRestore by mutableStateOf<Uri?>(null)
+    private var archivePreview by mutableStateOf<List<BackupEngine.ArchiveItem>>(emptyList())
     private var sources by mutableStateOf<List<Uri>>(emptyList())
     private var status by mutableStateOf("请选择备份目录和文件。")
     private var busy by mutableStateOf(false)
@@ -84,6 +87,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val restoreFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            restoreDestination = uri
+            status = "恢复目录已选择。"
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -99,13 +114,67 @@ class MainActivity : ComponentActivity() {
                         onChooseFolder = { folderPicker.launch(null) },
                         onChooseFiles = { sourcePicker.launch(arrayOf("*/*")) },
                         onBackup = { startBackup() },
-                        onVerify = { verifyPicker.launch(arrayOf("*/*")) }
+                        onVerify = { verifyPicker.launch(arrayOf("*/*")) },
+                        onChooseRestoreFolder = { restoreFolderPicker.launch(null) },
+                        restoreDestination = restoreDestination,
+                        archivePreview = archivePreview,
+                        canRestore = archiveToRestore != null && restoreDestination != null,
+                        onRestore = { startRestore() }
                     )
                 }
             }
         }
     }
 
+
+
+    private fun startRestore() {
+        val archive = archiveToRestore ?: return
+        val target = restoreDestination ?: run {
+            status = "请先选择恢复目录。"
+            return
+        }
+        if (busy) return
+        busy = true
+        progress = 0 to archivePreview.size
+        status = "正在安全恢复；同名文件会自动改名……"
+        lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    BackupEngine.restoreArchive(this@MainActivity, archive, target) { done, total ->
+                        runOnUiThread { progress = done to total }
+                    }
+                }
+                status = "恢复完成：${result.restoredFiles} 个文件，${result.totalBytes} 字节；自动改名 ${result.renamedFiles} 个。"
+            } catch (error: Exception) {
+                status = "恢复失败：${error.message ?: error.javaClass.simpleName}。已尝试清理本次已创建的文件。"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun previewForRestore(uri: Uri) {
+        if (busy) return
+        busy = true
+        status = "正在校验并读取备份目录……"
+        lifecycleScope.launch {
+            try {
+                val items = withContext(Dispatchers.IO) {
+                    BackupEngine.previewArchive(this@MainActivity, uri)
+                }
+                archiveToRestore = uri
+                archivePreview = items
+                status = "备份校验通过：发现 ${items.size} 个文件。选择恢复目录后即可恢复。"
+            } catch (error: Exception) {
+                archiveToRestore = null
+                archivePreview = emptyList()
+                status = "无法使用此备份：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                busy = false
+            }
+        }
+    }
 
     private fun verifyBackup(uri: Uri) {
         if (busy) return
@@ -179,7 +248,12 @@ private fun HomeScreen(
     onChooseFolder: () -> Unit,
     onChooseFiles: () -> Unit,
     onBackup: () -> Unit,
-    onVerify: () -> Unit
+    onVerify: () -> Unit,
+    onChooseRestoreFolder: () -> Unit,
+    restoreDestination: Uri?,
+    archivePreview: List<BackupEngine.ArchiveItem>,
+    canRestore: Boolean,
+    onRestore: () -> Unit
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -243,6 +317,27 @@ private fun HomeScreen(
             Text(if (busy) "正在备份……" else "开始本地备份")
         }
         Button(onClick = onVerify, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("选择备份 ZIP 并校验完整性") }
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("备份恢复", style = MaterialTheme.typography.titleLarge)
+                Button(onClick = { verifyPicker.launch(arrayOf("*/*")) }, enabled = !busy) {
+                    Text("选择 ZIP 并预览恢复内容")
+                }
+                Text("已预览 ${archivePreview.size} 个文件")
+                archivePreview.take(8).forEach { item ->
+                    Text("• ${item.fileName}（${item.size} 字节）", style = MaterialTheme.typography.bodySmall)
+                }
+                if (archivePreview.size > 8) {
+                    Text("还有 ${archivePreview.size - 8} 个文件……", style = MaterialTheme.typography.bodySmall)
+                }
+                Text(restoreDestination?.lastPathSegment ?: "尚未选择恢复目录")
+                Button(onClick = onChooseRestoreFolder, enabled = !busy) { Text("选择恢复目录") }
+                Button(onClick = onRestore, enabled = !busy && canRestore, modifier = Modifier.fillMaxWidth()) {
+                    Text("开始安全恢复（不覆盖已有文件）")
+                }
+            }
+        }
         if (busy) Text("处理进度：${progress.first} / ${progress.second}")
         Text(status, style = MaterialTheme.typography.bodyMedium)
         Text(
