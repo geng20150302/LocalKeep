@@ -190,7 +190,7 @@ object ContactsBackupEngine {
                     require(current != null) { "vCard 缺少 BEGIN:VCARD" }
                     current?.let { card ->
                         if (card.formattedName.isBlank()) {
-                            card.formattedName = listOf(card.given, card.family).filter { it.isNotBlank() }.joinToString(" ")
+                            card.formattedName = listOf(card.given, card.middle, card.family).filter { it.isNotBlank() }.joinToString(" ")
                         }
                         if (card.formattedName.isNotBlank() || card.phones.isNotEmpty() || card.emails.isNotEmpty()) cards += card
                     }
@@ -212,7 +212,7 @@ object ContactsBackupEngine {
                         }
                         "TEL" -> if (value.isNotBlank()) current!!.phones += value
                         "EMAIL" -> if (value.isNotBlank()) current!!.emails += value
-                        "ORG" -> current!!.organization = value.substringBefore(';')
+                        "ORG" -> current!!.organization = splitEscaped(rawValue, ';').firstOrNull()?.let(::unescape).orEmpty()
                         "NOTE" -> current!!.note = value
                     }
                 }
