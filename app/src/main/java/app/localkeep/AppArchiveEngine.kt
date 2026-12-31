@@ -17,7 +17,6 @@ object AppArchiveEngine {
     private const val MAX_MANIFEST_BYTES = 2 * 1024 * 1024
     private const val MAX_APPS = 1_000
     private const val MAX_APK_FILES = 4_000
-    private const val MAX_TOTAL_BYTES = 8L * 1024 * 1024 * 1024
 
     data class ApkItem(
         val packageName: String,
@@ -60,7 +59,6 @@ object AppArchiveEngine {
                                 if (count < 0) break
                                 size = Math.addExact(size, count.toLong())
                                 totalBytes = Math.addExact(totalBytes, count.toLong())
-                                require(totalBytes <= MAX_TOTAL_BYTES) { "APK 总大小超过 8 GB 安全上限" }
                                 digest.update(buffer, 0, count)
                             }
                             payloads[entry.name] = size to digest.digest().toHex()
