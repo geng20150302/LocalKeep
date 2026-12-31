@@ -353,6 +353,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enqueueAppBackup(uri: Uri, selectedPackages: Set<String>) {
+        if (busy) {
+            status = "已有备份任务正在运行，请等待完成后再启动新任务。"
+            return
+        }
         if (selectedPackages.isEmpty()) {
             status = "没有选择要备份的应用。"
             return
@@ -361,10 +365,16 @@ class MainActivity : ComponentActivity() {
             status = "所选应用数量超过安全上限。"
             return
         }
-        runCatching {
+        val writeGrantPersisted = runCatching {
             contentResolver.takePersistableUriPermission(
                 uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
+            contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
+        }.getOrDefault(false)
+        if (!writeGrantPersisted) {
+            status = "系统未授予此备份文件的长期写入权限，请重新选择保存位置后重试。"
+            LocalLogStore.record(this, "apk_export_permission_failed", uri.authority.orEmpty())
+            return
         }
         // WorkManager Data is limited to 10 KB. Keep large selections in an
         // app-private file and pass only its short path to the worker.
