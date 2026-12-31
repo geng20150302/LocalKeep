@@ -24,7 +24,8 @@ object BackupEngine {
         context: Context,
         destination: Uri,
         sources: List<Uri>,
-        onProgress: (Int, Int) -> Unit
+        onProgress: (Int, Int) -> Unit,
+        onDetailedProgress: (Int, Int, Long, Long, String) -> Unit = { done, total, _, _, _ -> onProgress(done, total) }
     ): Result {
         require(sources.isNotEmpty()) { "请先选择要备份的文件" }
         require(sources.size <= MAX_FILES) { "单次备份文件数量超过安全上限" }
@@ -40,6 +41,13 @@ object BackupEngine {
             ?: error("无法在目标目录创建备份文件")
 
         try {
+            val expectedSizes = sources.map { uri ->
+                resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0).takeIf { it >= 0 } else null
+                }
+            }
+            val expectedTotal = if (expectedSizes.all { it != null }) expectedSizes.filterNotNull().sum() else -1L
+            var completedBytes = 0L
             var totalBytes = 0L
             resolver.openOutputStream(output.uri, "w")?.use { raw ->
                 ZipOutputStream(raw.buffered()).use { zip ->
@@ -60,6 +68,8 @@ object BackupEngine {
                                 zip.write(buffer, 0, count)
                                 digest.update(buffer, 0, count)
                                 size += count
+                                onDetailedProgress(index, sources.size, completedBytes + size, expectedTotal,
+                                    "$name")
                             }
                         }
                         zip.closeEntry()
@@ -69,7 +79,9 @@ object BackupEngine {
                         val encodedMime = Base64.getEncoder().encodeToString(mime.toByteArray(Charsets.UTF_8))
                         records.append(listOf(entryName, encodedName, encodedMime, size.toString(),
                             digest.digest().toHex()).joinToString("\t")).append('\n')
+                        completedBytes += size
                         onProgress(index + 1, sources.size)
+                        onDetailedProgress(index + 1, sources.size, completedBytes, expectedTotal, name)
                     }
                     zip.putNextEntry(ZipEntry("manifest.tsv"))
                     zip.write(records.toString().toByteArray(Charsets.UTF_8))
@@ -205,7 +217,8 @@ object BackupEngine {
         context: Context,
         archive: Uri,
         destination: Uri,
-        onProgress: (Int, Int) -> Unit
+        onProgress: (Int, Int) -> Unit,
+        onDetailedProgress: (Int, Int, Long, Long, String) -> Unit = { done, total, _, _, _ -> onProgress(done, total) }
     ): RestoreResult {
         val items = previewArchive(context, archive)
         require(items.isNotEmpty()) { "备份中没有可恢复的文件" }
@@ -215,6 +228,7 @@ object BackupEngine {
         val itemByEntry = items.associateBy { it.entryName }
         val created = mutableListOf<DocumentFile>()
         var totalBytes = 0L
+        val expectedTotal = items.sumOf { it.size }
         var renamed = 0
         try {
             resolver.openInputStream(archive)?.use { raw ->
@@ -240,18 +254,21 @@ object BackupEngine {
                                         target.write(buffer, 0, count)
                                         digest.update(buffer, 0, count)
                                         written = Math.addExact(written, count.toLong())
+                                        onDetailedProgress(created.size - 1, items.size, totalBytes + written,
+                                            expectedTotal, outputName)
                                     }
                                 } ?: error("无法写入恢复文件：$outputName")
                                 require(written == item.size && digest.digest().toHex() == item.sha256) {
                                     "恢复过程中备份内容发生变化或校验失败：$outputName"
                                 }
                                 totalBytes = Math.addExact(totalBytes, written)
+                                onProgress(created.size, items.size)
+                                onDetailedProgress(created.size, items.size, totalBytes, expectedTotal, outputName)
                             } catch (failure: Exception) {
                                 output.delete()
                                 created.remove(output)
                                 throw failure
                             }
-                            onProgress(created.size, items.size)
                         }
                         zip.closeEntry()
                     }
