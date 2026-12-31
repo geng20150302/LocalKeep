@@ -60,7 +60,7 @@ object ContactsBackupEngine {
         val lines = mutableListOf("BEGIN:VCARD", "VERSION:3.0", "FN:${escape(displayName.ifBlank { "Unnamed contact" })}")
         val projection = arrayOf(ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1,
             ContactsContract.Data.DATA2, ContactsContract.Data.DATA3, ContactsContract.Data.DATA4,
-            ContactsContract.Data.DATA4, ContactsContract.Data.DATA5, ContactsContract.Data.DATA6,
+            ContactsContract.Data.DATA5, ContactsContract.Data.DATA6,
             ContactsContract.Data.DATA7, ContactsContract.Data.DATA8, ContactsContract.Data.DATA9)
         val dataCursor = resolver.query(ContactsContract.Data.CONTENT_URI, projection,
             ContactsContract.Data.CONTACT_ID + "=?", arrayOf(contactId.toString()), null)
@@ -309,7 +309,8 @@ object ContactsBackupEngine {
             values.forEach { (key, value) -> builder.withValue(key, value) }
             ops += builder.build()
         }
-        if (card.formattedName.isNotBlank() || card.given.isNotBlank() || card.family.isNotBlank()) {
+        if (card.formattedName.isNotBlank() || card.given.isNotBlank() || card.family.isNotBlank() ||
+            card.phoneticFamily.isNotBlank() || card.phoneticGiven.isNotBlank() || card.phoneticMiddle.isNotBlank()) {
             add(ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE, mapOf(
                 ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME to card.formattedName,
                 ContactsContract.CommonDataKinds.StructuredName.GIVEN_NAME to card.given,
@@ -343,8 +344,8 @@ object ContactsBackupEngine {
             val protocol = imProtocolFromName(protocolName)
             add(ContactsContract.CommonDataKinds.Im.CONTENT_ITEM_TYPE, mapOf(
                 ContactsContract.CommonDataKinds.Im.DATA to account,
-                ContactsContract.CommonDataKinds.Im.PROTOCOL to ContactsContract.CommonDataKinds.Im.PROTOCOL_CUSTOM,
-                ContactsContract.CommonDataKinds.Im.CUSTOM_PROTOCOL to protocolName.ifBlank { "CUSTOM" }
+                ContactsContract.CommonDataKinds.Im.PROTOCOL to protocol.first,
+                ContactsContract.CommonDataKinds.Im.CUSTOM_PROTOCOL to protocol.second
             ))
         }
         if (card.note.isNotBlank()) add(ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE,
@@ -364,7 +365,17 @@ object ContactsBackupEngine {
         else -> "CUSTOM"
     }
 
-    private fun imProtocolFromName(name: String): String = name.ifBlank { "CUSTOM" }
+    private fun imProtocolFromName(name: String): Pair<Int, String?> = when (name.uppercase(Locale.ROOT)) {
+        "AIM" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_AIM to null
+        "MSN" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_MSN to null
+        "YAHOO" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_YAHOO to null
+        "SKYPE" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_SKYPE to null
+        "QQ" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_QQ to null
+        "GOOGLE_TALK" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_GOOGLE_TALK to null
+        "ICQ" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_ICQ to null
+        "JABBER" -> ContactsContract.CommonDataKinds.Im.PROTOCOL_JABBER to null
+        else -> ContactsContract.CommonDataKinds.Im.PROTOCOL_CUSTOM to name.ifBlank { "CUSTOM" }
+    }
 
     private fun phoneTypeToVCard(type: Int): String = when (type) {
         ContactsContract.CommonDataKinds.Phone.TYPE_HOME -> "HOME"
