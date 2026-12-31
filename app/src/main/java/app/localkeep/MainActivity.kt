@@ -291,7 +291,9 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    ContactsBackupEngine.exportVCard(this@MainActivity, uri)
+                    ContactsBackupEngine.exportVCard(this@MainActivity, uri) { done, total ->
+                        runOnUiThread { progress = done to total }
+                    }
                 }
                 LocalLogStore.record(this@MainActivity, "contacts_export_succeeded", "contacts=${result.contacts};bytes=${result.bytes}")
                 status = "联系人导出完成：${result.contacts} 个联系人，${result.bytes} 字节。"
@@ -314,7 +316,9 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    ContactsBackupEngine.importVCard(this@MainActivity, uri)
+                    ContactsBackupEngine.importVCard(this@MainActivity, uri) { done, total ->
+                        runOnUiThread { progress = done to total }
+                    }
                 }
                 LocalLogStore.record(this@MainActivity, "contacts_import_finished", "imported=${result.imported};duplicates=${result.skippedDuplicates};failed=${result.failed}")
                 status = "联系人导入处理完成：新增 ${result.imported} 个，跳过重复项 ${result.skippedDuplicates} 个，失败 ${result.failed} 个。"
