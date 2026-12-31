@@ -326,8 +326,16 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    AppBackupEngine.exportApks(this@MainActivity, uri, selectedPackages) { done, total ->
-                        runOnUiThread { progress = done to total }
+                    AppBackupEngine.exportApks(this@MainActivity, uri, selectedPackages) { done, total, packageName, bytes ->
+                        LocalLogStore.record(
+                            this@MainActivity,
+                            "apk_export_progress",
+                            "apps_completed=$done/$total;current_package=$packageName;bytes_written=$bytes"
+                        )
+                        runOnUiThread {
+                            progress = done to total
+                            status = "正在导出 APK：$done/$total 个应用，已写入 ${bytes / (1024L * 1024L)} MB……"
+                        }
                     }
                 }
                 LocalLogStore.record(this@MainActivity, "apk_export_succeeded",
