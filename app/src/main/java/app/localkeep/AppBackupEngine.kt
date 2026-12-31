@@ -13,6 +13,7 @@ import java.util.Base64
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import java.util.concurrent.CancellationException
 
 /**
  * Exports user-selected launcher apps' installable APK files only.
@@ -59,7 +60,8 @@ object AppBackupEngine {
         context: Context,
         destination: Uri,
         selectedPackageNames: Set<String>,
-        onProgress: (Int, Int, String, Long) -> Unit
+        onProgress: (Int, Int, String, Long) -> Unit,
+        checkCancelled: () -> Unit = {}
     ): Result {
         require(selectedPackageNames.isNotEmpty()) { "请至少选择一个应用" }
         require(selectedPackageNames.size <= MAX_APPS) { "所选应用数量超过安全上限" }
@@ -82,6 +84,7 @@ object AppBackupEngine {
                 // APK payloads are already compressed ZIP data; favor throughput over recompression CPU.
                 zip.setLevel(Deflater.BEST_SPEED)
                 apps.forEachIndexed { index, app ->
+                    checkCancelled()
                     val packageName = app.packageName
                     require(packageName.matches(Regex("[A-Za-z0-9_.]+"))) { "应用包名格式无效" }
                     val packageInfo = context.packageManager.getPackageInfo(packageName, 0)
@@ -104,6 +107,7 @@ object AppBackupEngine {
                         FileInputStream(file).buffered().use { input ->
                             val buffer = ByteArray(64 * 1024)
                             while (true) {
+                                checkCancelled()
                                 val read = input.read(buffer)
                                 if (read < 0) break
                                 totalBytes = Math.addExact(totalBytes, read.toLong())
@@ -136,6 +140,7 @@ object AppBackupEngine {
         } catch (failure: Exception) {
             runCatching { android.provider.DocumentsContract.deleteDocument(resolver, destination) }
             runCatching { resolver.delete(destination, null, null) }
+            if (failure is CancellationException) throw failure
             throw IllegalStateException("APK 备份失败；已尝试清理不完整文件：${failure.message ?: failure.javaClass.simpleName}", failure)
         }
     }
