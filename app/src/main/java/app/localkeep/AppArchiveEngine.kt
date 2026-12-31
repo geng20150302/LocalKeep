@@ -136,7 +136,8 @@ object AppArchiveEngine {
         val itemsByEntry = checked.items.associateBy { it.entryName }
         try {
             checked.items.groupBy { it.packageName }.forEach { (packageName, group) ->
-                val folderName = uniqueName(root, packageName)
+                val displayName = group.firstOrNull()?.appLabel?.takeIf { it.isNotBlank() } ?: "应用"
+                val folderName = uniqueName(root, displayName)
                 val folder = root.createDirectory(folderName) ?: error("无法创建应用目录：$folderName")
                 created += folder
                 packageFolders[packageName] = folder
