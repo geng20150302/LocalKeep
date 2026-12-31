@@ -760,19 +760,74 @@ private fun HomeScreen(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("本存", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-            Text("让重要数据，始终有备份。", style = MaterialTheme.typography.titleMedium)
-            Text("LocalKeep · 本地备份与恢复", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = androidx.compose.material3.CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer
+            )
+        ) {
+            Column(
+                Modifier.padding(horizontal = 20.dp, vertical = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("LOCALKEEP  ·  本存", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Text("重要数据，安心保存。", style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Text("本地备份 · 自主选择 · 随时恢复",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.AssistChip(
+                        onClick = {},
+                        label = { Text("默认离线") },
+                        enabled = false
+                    )
+                    androidx.compose.material3.AssistChip(
+                        onClick = {},
+                        label = { Text("不需要 Root") },
+                        enabled = false
+                    )
+                }
+            }
         }
 
         Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("备份分类", style = MaterialTheme.typography.titleLarge)
-                Text("选择需要管理的数据类型", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                androidx.compose.material3.FilledTonalButton(onClick = { activeMenu = "personal" }, modifier = Modifier.fillMaxWidth()) { Text("联系人 · 通话记录 · 短信     ›") }
-                androidx.compose.material3.FilledTonalButton(onClick = { activeMenu = "apps" }, modifier = Modifier.fillMaxWidth()) { Text("应用安装包备份     ›") }
-                androidx.compose.material3.FilledTonalButton(onClick = { activeMenu = "media" }, modifier = Modifier.fillMaxWidth()) { Text("照片 · 音频 · 视频     ›") }
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("备份中心", style = MaterialTheme.typography.titleLarge)
+                Text("按数据类型进入，选择要备份或恢复的内容。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.material3.FilledTonalButton(
+                    onClick = { activeMenu = "personal" },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("个人资料备份", style = MaterialTheme.typography.titleMedium)
+                        Text("联系人 · 通话记录 · 短信", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                androidx.compose.material3.FilledTonalButton(
+                    onClick = { activeMenu = "apps" },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("应用安装包", style = MaterialTheme.typography.titleMedium)
+                        Text("搜索应用 · 自选备份 · 分组恢复", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                androidx.compose.material3.FilledTonalButton(
+                    onClick = { activeMenu = "media" },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("照片与文件", style = MaterialTheme.typography.titleMedium)
+                        Text("照片 · 音频 · 视频 · 文档及其他文件", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         }
         if (activeMenu != null) {
