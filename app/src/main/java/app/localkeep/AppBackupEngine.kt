@@ -25,7 +25,8 @@ object AppBackupEngine {
         val label: String,
         val versionName: String,
         val versionCode: Long,
-        val apkCount: Int
+        val apkCount: Int,
+        val apkSizeBytes: Long
     )
 
     data class Result(val appCount: Int, val apkCount: Int, val totalBytes: Long)
@@ -41,15 +42,21 @@ object AppBackupEngine {
             .mapNotNull { app ->
                 runCatching {
                     val info = context.packageManager.getPackageInfo(app.packageName, 0)
-                    val apkCount = (if (app.sourceDir.isNullOrBlank()) 0 else 1) +
-                        app.splitSourceDirs.orEmpty().size
+                    val apkPaths = listOfNotNull(app.sourceDir?.takeIf { it.isNotBlank() }) +
+                        app.splitSourceDirs.orEmpty().filter { it.isNotBlank() }
+                    val apkCount = apkPaths.size
                     if (apkCount == 0) return@runCatching null
+                    val apkSizeBytes = apkPaths.sumOf { path ->
+                        val apkFile = File(path)
+                        if (apkFile.isFile) apkFile.length().coerceAtLeast(0L) else 0L
+                    }
                     AppCandidate(
                         packageName = app.packageName,
                         label = context.packageManager.getApplicationLabel(app).toString(),
                         versionName = info.versionName.orEmpty(),
                         versionCode = packageVersionCode(info),
-                        apkCount = apkCount
+                        apkCount = apkCount,
+                        apkSizeBytes = apkSizeBytes
                     )
                 }.getOrNull()
             }
