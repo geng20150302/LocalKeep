@@ -42,7 +42,7 @@ object BackupEngine {
         // Write under a temporary name first. A process death must not leave a
         // partial archive that looks like a completed backup to the user.
         val temporaryName = ".LocalKeep-$stamp-$uniqueSuffix.partial"
-        val output = folder.createFile("application/octet-stream", temporaryName)
+        val output = folder.createFile("application/zip", temporaryName)
             ?: error("无法在目标目录创建临时备份文件")
 
         try {
