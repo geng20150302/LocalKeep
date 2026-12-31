@@ -246,7 +246,7 @@ private fun HomeScreen(
         if (busy) Text("处理进度：${progress.first} / ${progress.second}")
         Text(status, style = MaterialTheme.typography.bodyMedium)
         Text(
-            "当前版本仅支持用户选择的文件备份。校验、浏览、恢复以及联系人、通话记录、短信和 App 备份尚未实现。",
+            "当前版本支持用户选择的文件备份与 ZIP / SHA-256 完整性校验。浏览、恢复以及联系人、通话记录、短信和 App 备份尚未实现。",
             style = MaterialTheme.typography.bodySmall
         )
     }
