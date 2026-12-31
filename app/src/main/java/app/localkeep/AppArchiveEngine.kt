@@ -184,11 +184,11 @@ object AppArchiveEngine {
 
     private fun decodeUtf8(value: String, field: String): String {
         val bytes = try { Base64.getDecoder().decode(value) } catch (_: IllegalArgumentException) {
-            error("APK 清单$field编码错误")
+            error("APK 清单${field}编码错误")
         }
         val decoder = Charsets.UTF_8.newDecoder()
         return try { decoder.decode(java.nio.ByteBuffer.wrap(bytes)).toString() }
-        catch (_: Exception) { error("APK 清单$field不是有效 UTF-8") }
+        catch (_: Exception) { error("APK 清单${field}不是有效 UTF-8") }
     }
 
     private fun readBounded(zip: ZipInputStream, limit: Int): ByteArray {
