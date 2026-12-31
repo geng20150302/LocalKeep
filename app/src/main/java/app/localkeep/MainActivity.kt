@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.os.Bundle
+import android.os.Build
 import java.net.HttpURLConnection
 import java.net.URL
 import org.json.JSONObject
@@ -22,6 +23,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -168,8 +172,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
-                Surface(Modifier.fillMaxSize()) {
+            val useDarkColors = isSystemInDarkTheme()
+            val colors = if (Build.VERSION.SDK_INT >= 31) {
+                if (useDarkColors) dynamicDarkColorScheme(this@MainActivity)
+                else dynamicLightColorScheme(this@MainActivity)
+            } else {
+                if (useDarkColors) androidx.compose.material3.darkColorScheme()
+                else androidx.compose.material3.lightColorScheme()
+            }
+            MaterialTheme(colorScheme = colors) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     HomeScreen(
                         destination = destination,
                         sourceCount = sources.size,
