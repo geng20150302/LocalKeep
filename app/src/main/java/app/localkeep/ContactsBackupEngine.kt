@@ -74,7 +74,30 @@ object ContactsBackupEngine {
             }
         }
         lines += "END:VCARD"
-        return lines.joinToString("\r\n", postfix = "\r\n")
+        return lines.flatMap(::foldLine).joinToString("\r\n", postfix = "\r\n")
+    }
+
+    /** RFC 2425/2426 content-line folding: at most 75 UTF-8 octets per physical line. */
+    private fun foldLine(line: String): List<String> {
+        val result = mutableListOf<String>()
+        var current = StringBuilder()
+        var octets = 0
+        var index = 0
+        while (index < line.length) {
+            val codePoint = line.codePointAt(index)
+            val piece = String(Character.toChars(codePoint))
+            val size = piece.toByteArray(Charsets.UTF_8).size
+            if (octets + size > 75 && current.isNotEmpty()) {
+                result += current.toString()
+                current = StringBuilder(" ")
+                octets = 1
+            }
+            current.append(piece)
+            octets += size
+            index += Character.charCount(codePoint)
+        }
+        result += current.toString()
+        return result
     }
 
     fun importVCard(context: Context, source: Uri): ImportResult {
