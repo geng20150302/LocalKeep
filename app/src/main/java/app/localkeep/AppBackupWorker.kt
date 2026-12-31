@@ -17,7 +17,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Job
 
 /**
  * Runs APK export independently of MainActivity's lifecycle.
@@ -78,7 +78,7 @@ class AppBackupWorker(
                         "apps_completed=$done/$total;current_package=$packageName;source_bytes_processed=$bytes"
                     )
                     },
-                    checkCancelled = { workerContext.ensureActive() }
+                    checkCancelled = { if (workerContext[Job]?.isActive == false) throw CancellationException("APK backup cancelled") }
                 )
                 LocalLogStore.record(
                     applicationContext,
