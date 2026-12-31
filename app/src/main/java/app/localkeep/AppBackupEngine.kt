@@ -114,7 +114,7 @@ object AppBackupEngine {
                                 entryBytes = Math.addExact(entryBytes, read.toLong())
                                 zip.write(buffer, 0, read)
                                 digest.update(buffer, 0, read)
-                                if (totalBytes - lastProgressBytes >= 256L * 1024L * 1024L) {
+                                if (totalBytes - lastProgressBytes >= 16L * 1024L * 1024L) {
                                     zip.flush()
                                     onProgress(index, apps.size, packageName, totalBytes)
                                     lastProgressBytes = totalBytes
