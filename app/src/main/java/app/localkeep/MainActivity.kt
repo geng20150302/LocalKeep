@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
         BackupCategory("联系人", "支持 vCard 联系人导出与导入；需单独授权。", true),
         BackupCategory("通话记录", "尚未接入；受系统权限及默认拨号器角色限制。", false),
         BackupCategory("短信", "尚未接入；受默认短信应用角色及系统限制。", false),
-        BackupCategory("App 安装包与清单", "尚未接入 APK 导出和应用清单。", false)
+        BackupCategory("App 安装包与清单", "支持第三方启动器应用 APK 导出；不包含应用私有数据。", true)
     )
 
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -160,7 +160,8 @@ class MainActivity : ComponentActivity() {
                         canRestore = archiveToRestore != null && restoreDestination != null,
                         onRestore = { startRestore() },
                         onExportContacts = { requestContactsAccess("export") },
-                        onImportContacts = { requestContactsAccess("import") }
+                        onImportContacts = { requestContactsAccess("import") },
+                        onBackupApps = { if (!busy) appBackupPicker.launch("LocalKeep-Apps.zip") }
                     )
                 }
             }
@@ -208,6 +209,27 @@ class MainActivity : ComponentActivity() {
                 status = "联系人导入处理完成：新增 ${result.imported} 个，跳过重复项 ${result.skippedDuplicates} 个，失败 ${result.failed} 个。"
             } catch (error: Exception) {
                 status = "联系人导入失败：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun exportApps(uri: Uri) {
+        if (busy) return
+        busy = true
+        progress = 0 to 0
+        status = "正在导出已安装应用 APK……"
+        lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    AppBackupEngine.exportApks(this@MainActivity, uri) { done, total ->
+                        runOnUiThread { progress = done to total }
+                    }
+                }
+                status = "APK 备份完成：${result.appCount} 个应用，${result.apkCount} 个 APK，${result.totalBytes} 字节。安装时需逐个由系统确认；不含应用私有数据。"
+            } catch (error: Exception) {
+                status = "APK 备份失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 busy = false
             }
@@ -439,7 +461,7 @@ private fun HomeScreen(
         if (busy) Text("处理进度：${progress.first} / ${progress.second}")
         Text(status, style = MaterialTheme.typography.bodyMedium)
         Text(
-            "当前源码包含文件备份、ZIP / SHA-256 完整性校验、内容预览、安全恢复，以及联系人 vCard 导入/导出；这些功能仍待真机验证。通话记录、短信和 App 备份尚未实现。",
+            "当前源码包含文件备份、ZIP / SHA-256 完整性校验、内容预览、安全恢复，以及联系人 vCard 导入/导出、第三方应用 APK 导出源码；这些功能仍待真机验证。通话记录和短信尚未实现。",
             style = MaterialTheme.typography.bodySmall
         )
     }
