@@ -287,6 +287,15 @@ class MainActivity : ComponentActivity() {
                         onChooseApkRestoreFolder = { if (!busy) apkRestoreFolderPicker.launch(null) },
                         onRestoreApks = { restoreApks() },
                         onInstallApkApp = { packageName -> installApkApp(packageName) },
+                        resumableApkPreview = resumableApkPreview,
+                        selectedDirectoryRestorePackages = selectedDirectoryRestorePackages,
+                        onChooseResumableApkDirectory = { if (!busy) resumableApkDirectoryPicker.launch(null) },
+                        onToggleDirectoryRestorePackage = { packageName, checked ->
+                            selectedDirectoryRestorePackages = if (checked) selectedDirectoryRestorePackages + packageName
+                                else selectedDirectoryRestorePackages - packageName
+                        },
+                        onRestoreDirectoryApks = { restoreDirectoryApks() },
+                        onInstallDirectoryApkApp = { packageName -> installDirectoryApkApp(packageName) },
                         onExportDiagnosticLogs = { if (!busy) diagnosticLogPicker.launch("LocalKeep-Diagnostics.txt") },
                         onUploadDiagnosticLogs = { token -> uploadDiagnosticLogs(token) }
                     )
