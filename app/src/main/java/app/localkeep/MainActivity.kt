@@ -1,5 +1,6 @@
 package app.localkeep
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -42,10 +43,32 @@ class MainActivity : ComponentActivity() {
     private var status by mutableStateOf("请选择备份目录和文件。")
     private var busy by mutableStateOf(false)
     private var progress by mutableStateOf(0 to 0)
+    private var pendingContactsAction: String? = null
+
+    private val contactsPermissionRequest = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val action = pendingContactsAction
+        pendingContactsAction = null
+        if (action != null && grants.values.all { it }) {
+            if (action == "export") contactsExportPicker.launch("LocalKeep-Contacts.vcf")
+            else contactsImportPicker.launch(arrayOf("text/vcard", "text/x-vcard", "*/*"))
+        } else {
+            status = "联系人权限未完整授予，未读取或修改联系人。"
+        }
+    }
+
+    private val contactsExportPicker = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/vcard")
+    ) { uri -> if (uri != null) exportContacts(uri) }
+
+    private val contactsImportPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) importContacts(uri) }
 
     private val categories = listOf(
         BackupCategory("文件、照片与视频", "现在可通过系统选择器选择并打包备份。", true),
-        BackupCategory("联系人", "尚未接入联系人读取与恢复。", false),
+        BackupCategory("联系人", "支持 vCard 联系人导出与导入；需单独授权。", true),
         BackupCategory("通话记录", "尚未接入；受系统权限及默认拨号器角色限制。", false),
         BackupCategory("短信", "尚未接入；受默认短信应用角色及系统限制。", false),
         BackupCategory("App 安装包与清单", "尚未接入 APK 导出和应用清单。", false)
@@ -128,9 +151,58 @@ class MainActivity : ComponentActivity() {
                         restoreDestination = restoreDestination,
                         archivePreview = archivePreview,
                         canRestore = archiveToRestore != null && restoreDestination != null,
-                        onRestore = { startRestore() }
+                        onRestore = { startRestore() },
+                        onExportContacts = { requestContactsAccess("export") },
+                        onImportContacts = { requestContactsAccess("import") }
                     )
                 }
+            }
+        }
+    }
+
+    private fun requestContactsAccess(action: String) {
+        if (busy) return
+        pendingContactsAction = action
+        val permissions = if (action == "export") {
+            arrayOf(Manifest.permission.READ_CONTACTS)
+        } else {
+            arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS)
+        }
+        contactsPermissionRequest.launch(permissions)
+    }
+
+    private fun exportContacts(uri: Uri) {
+        if (busy) return
+        busy = true
+        status = "正在导出联系人 vCard……"
+        lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    ContactsBackupEngine.exportVCard(this@MainActivity, uri)
+                }
+                status = "联系人导出完成：${result.contacts} 个联系人，${result.bytes} 字节。"
+            } catch (error: Exception) {
+                status = "联系人导出失败：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun importContacts(uri: Uri) {
+        if (busy) return
+        busy = true
+        status = "正在读取并导入联系人 vCard……"
+        lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    ContactsBackupEngine.importVCard(this@MainActivity, uri)
+                }
+                status = "联系人导入完成：新增 ${result.imported} 个，按号码或邮箱跳过重复项 ${result.skippedDuplicates} 个。"
+            } catch (error: Exception) {
+                status = "联系人导入失败：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                busy = false
             }
         }
     }
@@ -261,7 +333,9 @@ private fun HomeScreen(
     restoreDestination: Uri?,
     archivePreview: List<BackupEngine.ArchiveItem>,
     canRestore: Boolean,
-    onRestore: () -> Unit
+    onRestore: () -> Unit,
+    onExportContacts: () -> Unit,
+    onImportContacts: () -> Unit
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -292,6 +366,15 @@ private fun HomeScreen(
                         )
                     }
                 }
+            }
+        }
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("联系人备份", style = MaterialTheme.typography.titleLarge)
+                Text("导出 vCard（姓名、电话、邮箱、组织和备注）；导入时按电话号码或邮箱做基础去重。联系人照片、群组、账户信息及厂商专有字段不在当前支持范围。", style = MaterialTheme.typography.bodySmall)
+                Button(onClick = onExportContacts, enabled = !busy) { Text("导出联系人 .vcf") }
+                Button(onClick = onImportContacts, enabled = !busy) { Text("导入联系人 .vcf") }
             }
         }
 
@@ -349,7 +432,7 @@ private fun HomeScreen(
         if (busy) Text("处理进度：${progress.first} / ${progress.second}")
         Text(status, style = MaterialTheme.typography.bodyMedium)
         Text(
-            "当前源码已包含文件备份、ZIP / SHA-256 完整性校验、内容预览和安全恢复流程；构建已通过，仍待真机验证。联系人、通话记录、短信和 App 备份尚未实现。",
+            "当前源码包含文件备份、ZIP / SHA-256 完整性校验、内容预览、安全恢复，以及联系人 vCard 导入/导出；这些功能仍待真机验证。通话记录、短信和 App 备份尚未实现。",
             style = MaterialTheme.typography.bodySmall
         )
     }
