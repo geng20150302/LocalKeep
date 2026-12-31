@@ -12,6 +12,7 @@ import java.util.Base64
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import java.util.UUID
 
 object BackupEngine {
     private const val MAX_MANIFEST_BYTES = 2 * 1024 * 1024
@@ -36,9 +37,13 @@ object BackupEngine {
 
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
             .format(java.util.Date())
-        val archiveName = "LocalKeep-$stamp.zip"
-        val output = folder.createFile("application/zip", archiveName)
-            ?: error("无法在目标目录创建备份文件")
+        val uniqueSuffix = UUID.randomUUID().toString().take(8)
+        val archiveName = "LocalKeep-$stamp-$uniqueSuffix.zip"
+        // Write under a temporary name first. A process death must not leave a
+        // partial archive that looks like a completed backup to the user.
+        val temporaryName = ".LocalKeep-$stamp-$uniqueSuffix.partial"
+        val output = folder.createFile("application/octet-stream", temporaryName)
+            ?: error("无法在目标目录创建临时备份文件")
 
         try {
             val expectedSizes = sources.map { uri ->
@@ -95,9 +100,12 @@ object BackupEngine {
                     zip.closeEntry()
                 }
             } ?: error("无法写入备份文件")
+            require(output.renameTo(archiveName)) {
+                "备份数据已写入，但无法将临时文件改名为正式 ZIP；临时文件名：$temporaryName"
+            }
             return Result(archiveName, sources.size, totalBytes)
         } catch (failure: Exception) {
-            output.delete()
+            runCatching { output.delete() }
             throw failure
         }
     }
