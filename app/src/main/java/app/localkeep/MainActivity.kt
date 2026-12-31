@@ -5,6 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.os.Bundle
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,6 +22,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Checkbox
@@ -202,7 +208,8 @@ class MainActivity : ComponentActivity() {
                         onChooseApkRestoreFolder = { if (!busy) apkRestoreFolderPicker.launch(null) },
                         onRestoreApks = { restoreApks() },
                         onInstallApkApp = { packageName -> installApkApp(packageName) },
-                        onExportDiagnosticLogs = { if (!busy) diagnosticLogPicker.launch("LocalKeep-Diagnostics.txt") }
+                        onExportDiagnosticLogs = { if (!busy) diagnosticLogPicker.launch("LocalKeep-Diagnostics.txt") },
+                        onUploadDiagnosticLogs = { token -> uploadDiagnosticLogs(token) }
                     )
                 }
             }
@@ -342,6 +349,47 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun uploadDiagnosticLogs(token: String) {
+        if (busy) return
+        if (token.isBlank()) { status = "请填写 GitHub Fine-grained token。"; return }
+        busy = true
+        status = "正在上传诊断日志……"
+        lifecycleScope.launch {
+            try {
+                val issueUrl = withContext(Dispatchers.IO) {
+                    val fullLog = LocalLogStore.snapshot(this@MainActivity)
+                    val maxChars = 45_000
+                    val logText = if (fullLog.length > maxChars) "[日志过长，仅保留末尾 " + maxChars + " 个字符]\n" + fullLog.takeLast(maxChars) else fullLog
+                    val body = "由本存应用主动提交的诊断日志。\n\n> 用户已在应用内确认上传。日志不含备份归档或联系人/短信内容；设备型号、应用包名和错误摘要可能包含在日志中。\n\n```text\n" + logText + "\n```"
+                    val payload = JSONObject().put("title", "[LocalKeep] 诊断日志").put("body", body)
+                    val connection = URL("https://api.github.com/repos/geng20150302/LocalKeep/issues").openConnection() as HttpURLConnection
+                    try {
+                        connection.requestMethod = "POST"
+                        connection.connectTimeout = 15000
+                        connection.readTimeout = 30000
+                        connection.doOutput = true
+                        connection.setRequestProperty("Accept", "application/vnd.github+json")
+                        connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                        connection.setRequestProperty("Authorization", "Bearer " + token)
+                        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                        connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                        val code = connection.responseCode
+                        val response = (if (code in 200..299) connection.inputStream else connection.errorStream)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                        if (code != 201) {
+                            val detail = runCatching { JSONObject(response).optString("message") }.getOrDefault("")
+                            error("GitHub 返回 HTTP " + code + if (detail.isNotBlank()) "：" + detail else "")
+                        }
+                        JSONObject(response).optString("html_url").takeIf { it.startsWith("https://github.com/") } ?: error("GitHub 未返回有效的问题链接")
+                    } finally { connection.disconnect() }
+                }
+                LocalLogStore.record(this@MainActivity, "diagnostic_log_upload_succeeded")
+                status = "日志已上传到仓库 Issues：" + issueUrl
+            } catch (error: Exception) {
+                LocalLogStore.record(this@MainActivity, "diagnostic_log_upload_failed", error.message.orEmpty())
+                status = "日志上传失败：" + (error.message ?: error.javaClass.simpleName) + "。本地日志仍保留。"
+            } finally { busy = false }
+        }
+    }
     private fun previewApkArchive(uri: Uri) {
         if (busy) return
         busy = true
@@ -582,8 +630,11 @@ private fun HomeScreen(
     onChooseApkRestoreFolder: () -> Unit,
     onRestoreApks: () -> Unit,
     onInstallApkApp: (String) -> Unit,
-    onExportDiagnosticLogs: () -> Unit
+    onExportDiagnosticLogs: () -> Unit,
+    onUploadDiagnosticLogs: (String) -> Unit
 ) {
+    var githubToken by remember { mutableStateOf("") }
+    var showUploadConfirm by remember { mutableStateOf(false) }
     var activeMenu by remember { mutableStateOf<String?>(null) }
     var showAllApkInstallGroups by remember(apkPreview) { mutableStateOf(false) }
     val apkGroups = remember(apkPreview) {
@@ -803,11 +854,42 @@ private fun HomeScreen(
         }
 
         Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("诊断日志", style = MaterialTheme.typography.titleLarge)
-                Text("本存会在本地记录备份、校验、恢复和错误等操作事件。点击导出后可把日志保存并发送给开发者排查。日志不包含联系人内容或文件内容；可能包含应用包名和错误摘要。不上传云端，也不读取系统 logcat。", style = MaterialTheme.typography.bodySmall)
-                Button(onClick = onExportDiagnosticLogs, enabled = !busy) { Text("收集并导出诊断日志") }
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("诊断与反馈", style = MaterialTheme.typography.titleLarge)
+                Text("日志仅记录本存自身的操作事件，不读取系统 logcat，也不会上传备份文件或个人数据。设备型号、应用包名和错误摘要可能出现在日志中。", style = MaterialTheme.typography.bodySmall)
+                Button(onClick = onExportDiagnosticLogs, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("导出日志到本机") }
+                androidx.compose.material3.OutlinedTextField(
+                    value = githubToken,
+                    onValueChange = { githubToken = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !busy,
+                    singleLine = true,
+                    label = { Text("GitHub Fine-grained token") },
+                    supportingText = { Text("仅需对 LocalKeep 仓库授予 Issues: Read and write；令牌不会保存到本机。") },
+                    visualTransformation = PasswordVisualTransformation()
+                )
+                androidx.compose.material3.FilledTonalButton(
+                    onClick = { showUploadConfirm = true },
+                    enabled = !busy && githubToken.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("上传诊断日志到 GitHub") }
             }
+        }
+        if (showUploadConfirm) {
+            AlertDialog(
+                onDismissRequest = { showUploadConfirm = false },
+                title = { Text("确认上传诊断日志？") },
+                text = { Text("日志将作为公开 Issue 上传到 geng20150302/LocalKeep。不会上传备份文件、联系人或短信内容，但日志可能包含设备型号、应用包名和错误摘要。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showUploadConfirm = false
+                        val token = githubToken
+                        githubToken = ""
+                        onUploadDiagnosticLogs(token)
+                    }) { Text("确认上传") }
+                },
+                dismissButton = { TextButton(onClick = { showUploadConfirm = false }) { Text("取消") } }
+            )
         }
         if (busy) Text("处理进度：${progress.first} / ${progress.second}")
         Text(status, style = MaterialTheme.typography.bodyMedium)
