@@ -364,7 +364,8 @@ private fun HomeScreen(
     canRestore: Boolean,
     onRestore: () -> Unit,
     onExportContacts: () -> Unit,
-    onImportContacts: () -> Unit
+    onImportContacts: () -> Unit,
+    onBackupApps: () -> Unit
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -404,6 +405,14 @@ private fun HomeScreen(
                 Text("导出 vCard（姓名、电话、邮箱、组织和备注）；导入时按电话号码或邮箱做基础去重。联系人照片、群组、账户信息及厂商专有字段不在当前支持范围。", style = MaterialTheme.typography.bodySmall)
                 Button(onClick = onExportContacts, enabled = !busy) { Text("导出联系人 .vcf") }
                 Button(onClick = onImportContacts, enabled = !busy) { Text("导入联系人 .vcf") }
+            }
+        }
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("App 安装包备份", style = MaterialTheme.typography.titleLarge)
+                Text("导出可见的第三方启动器应用 APK（含拆分 APK）和版本清单。不会备份应用私有数据、登录状态或系统受保护数据；恢复时需手动安装并由 Android 确认。", style = MaterialTheme.typography.bodySmall)
+                Button(onClick = onBackupApps, enabled = !busy) { Text("导出已安装应用 APK") }
             }
         }
 
