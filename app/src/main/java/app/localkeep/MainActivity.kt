@@ -788,6 +788,10 @@ private fun HomeScreen(
                     Text("导出 vCard（姓名、电话、邮箱、组织和备注）；导入时按电话号码或邮箱做基础去重。联系人照片、群组、账户信息及厂商专有字段不在当前支持范围。导入功能尚待真机恢复测试。", style = MaterialTheme.typography.bodySmall)
                     Button(onClick = onExportContacts, enabled = !busy) { Text("导出联系人 .vcf") }
                     Button(onClick = onImportContacts, enabled = !busy) { Text("导入联系人 .vcf") }
+                    if (progressLabel.startsWith("联系人")) {
+                        Text("$progressLabel · ${progress.first}/${progress.second}", style = MaterialTheme.typography.labelMedium)
+                        androidx.compose.material3.LinearProgressIndicator(progress = { if (progress.second > 0) progress.first.toFloat() / progress.second else 0f }, modifier = Modifier.fillMaxWidth())
+                    }
                 }
             }
             Card(Modifier.fillMaxWidth()) {
@@ -893,6 +897,10 @@ private fun HomeScreen(
                     Button(onClick = onRestoreApks, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                         Text("恢复 APK 文件（不自动安装）")
                     }
+                    if (progressLabel.startsWith("APK")) {
+                        Text("$progressLabel · ${progress.first}/${progress.second}", style = MaterialTheme.typography.labelMedium)
+                        androidx.compose.material3.LinearProgressIndicator(progress = { if (progress.second > 0) progress.first.toFloat() / progress.second else 0f }, modifier = Modifier.fillMaxWidth())
+                    }
                 }
                 Text("APK 总大小不再设置 8 GB 固定上限；仍受手机剩余空间、文件系统和系统可用资源限制。", style = MaterialTheme.typography.bodySmall)
             }
@@ -934,6 +942,10 @@ private fun HomeScreen(
             Text(if (busy) "正在备份……" else "开始本地备份")
         }
         Button(onClick = onVerify, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("选择备份 ZIP 并校验完整性") }
+        if (progressLabel.startsWith("文件")) {
+            Text("$progressLabel · ${progress.first}/${progress.second}", style = MaterialTheme.typography.labelMedium)
+            androidx.compose.material3.LinearProgressIndicator(progress = { if (progress.second > 0) progress.first.toFloat() / progress.second else 0f }, modifier = Modifier.fillMaxWidth())
+        }
 
         }
 
