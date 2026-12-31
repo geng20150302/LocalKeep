@@ -48,6 +48,7 @@ object ContactsBackupEngine {
             // Best effort: remove a truncated file so it cannot be mistaken for a valid backup.
             val deleted = runCatching { DocumentsContract.deleteDocument(resolver, destination) }.getOrDefault(false)
             if (!deleted) runCatching { resolver.delete(destination, null, null) }
+            if (error is java.util.concurrent.CancellationException) throw error
             throw IllegalStateException(
                 if (deleted) "导出中断，已清理不完整文件：${error.message ?: error.javaClass.simpleName}"
                 else "导出中断；系统文件提供方可能保留了不完整文件，请手动删除：${error.message ?: error.javaClass.simpleName}",
