@@ -981,6 +981,7 @@ private fun HomeScreen(
                 Button(onClick = onChooseResumableApkDirectory, enabled = !busy) {
                     Text("选择新版可续传 APK 目录备份")
                 }
+                Text("选择时请进入 LocalKeep-APK-任务编号 文件夹并确认使用该文件夹（不是它的上一级目录）。", style = MaterialTheme.typography.bodySmall)
                 if (resumableApkPreview != null) {
                     Text("新版目录校验通过：任务 ${resumableApkPreview.jobId}；${resumableApkPreview.apps.size} 个可恢复应用、${resumableApkPreview.apkFiles} 个 APK、${resumableApkPreview.totalBytes} 字节。")
                     if (resumableApkPreview.failedPackages.isNotEmpty()) {
