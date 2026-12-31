@@ -600,16 +600,19 @@ private fun HomeScreen(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("本存", style = MaterialTheme.typography.headlineLarge)
-        Text("LocalKeep · 本地备份与恢复", style = MaterialTheme.typography.titleMedium)
-        Text("备份数据只写入你选择的位置，不上传云端。")
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("本存", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
+            Text("让重要数据，始终有备份。", style = MaterialTheme.typography.titleMedium)
+            Text("LocalKeep · 本地备份与恢复", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("备份分类", style = MaterialTheme.typography.titleLarge)
-                Button(onClick = { activeMenu = "personal" }, modifier = Modifier.fillMaxWidth()) { Text("联系人、通话记录、短信  ›") }
-                Button(onClick = { activeMenu = "apps" }, modifier = Modifier.fillMaxWidth()) { Text("App 备份  ›") }
-                Button(onClick = { activeMenu = "media" }, modifier = Modifier.fillMaxWidth()) { Text("照片、音频、视频  ›") }
+                Text("选择需要管理的数据类型", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.material3.FilledTonalButton(onClick = { activeMenu = "personal" }, modifier = Modifier.fillMaxWidth()) { Text("联系人 · 通话记录 · 短信     ›") }
+                androidx.compose.material3.FilledTonalButton(onClick = { activeMenu = "apps" }, modifier = Modifier.fillMaxWidth()) { Text("应用安装包备份     ›") }
+                androidx.compose.material3.FilledTonalButton(onClick = { activeMenu = "media" }, modifier = Modifier.fillMaxWidth()) { Text("照片 · 音频 · 视频     ›") }
             }
         }
         if (activeMenu != null) {
@@ -644,15 +647,6 @@ private fun HomeScreen(
                     Text("功能开发中；后续将评估默认短信应用角色及 Android 系统限制。", style = MaterialTheme.typography.bodySmall)
                     Text("尚未实现", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            }
-        }
-
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("联系人备份", style = MaterialTheme.typography.titleLarge)
-                Text("导出 vCard（姓名、电话、邮箱、组织和备注）；导入时按电话号码或邮箱做基础去重。联系人照片、群组、账户信息及厂商专有字段不在当前支持范围。导入功能尚待真机恢复测试。", style = MaterialTheme.typography.bodySmall)
-                Button(onClick = onExportContacts, enabled = !busy) { Text("导出联系人 .vcf") }
-                Button(onClick = onImportContacts, enabled = !busy) { Text("导入联系人 .vcf") }
             }
         }
 
