@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
     private var progress by mutableStateOf(0 to 0)
     private var progressLabel by mutableStateOf("")
+    private var progressDetail by mutableStateOf("")
     private var pendingContactsAction: String? = null
 
     private val contactsPermissionRequest = registerForActivityResult(
@@ -230,6 +231,7 @@ class MainActivity : ComponentActivity() {
                         busy = busy,
                         progress = progress,
                         progressLabel = progressLabel,
+                        progressDetail = progressDetail,
                         onChooseFolder = { folderPicker.launch(null) },
                         onChooseFiles = { mimeTypes -> sourcePicker.launch(mimeTypes) },
                         onBackup = { startBackup() },
@@ -519,14 +521,22 @@ class MainActivity : ComponentActivity() {
         busy = true
         progress = 0 to preview.apkFiles
         progressLabel = "APK 还原"
+        progressDetail = ""
         status = "正在恢复并重新校验 APK 文件……"
         LocalLogStore.record(this, "apk_restore_started", "apk_files=${preview.apkFiles}")
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    AppArchiveEngine.restore(this@MainActivity, archive, target) { done, total ->
-                        runOnUiThread { progress = done to total }
-                    }
+                    AppArchiveEngine.restore(
+                        this@MainActivity, archive, target,
+                        onProgress = { done, total -> runOnUiThread { progress = done to total } },
+                        onDetailedProgress = { done, total, bytes, totalBytes, packageName, fileName ->
+                            runOnUiThread {
+                                progress = done to total
+                                progressDetail = "$packageName · $fileName · ${bytes / (1024L * 1024L)} / ${totalBytes / (1024L * 1024L)} MB"
+                            }
+                        }
+                    )
                 }
                 LocalLogStore.record(this@MainActivity, "apk_restore_succeeded", "apps=${result.apps};apk_files=${result.apkFiles};bytes=${result.totalBytes}")
                 status = "APK 文件恢复完成：${result.apps} 个应用、${result.apkFiles} 个 APK、${result.totalBytes} 字节。请逐个核对后通过系统安装器安装；拆分 APK 必须作为同一应用的一组安装。"
@@ -585,14 +595,23 @@ class MainActivity : ComponentActivity() {
         busy = true
         progress = 0 to archivePreview.size
         progressLabel = "文件还原"
+        progressDetail = ""
         status = "正在安全恢复；同名文件会自动改名……"
         LocalLogStore.record(this, "file_restore_started", "files=${archivePreview.size}")
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    BackupEngine.restoreArchive(this@MainActivity, archive, target) { done, total ->
-                        runOnUiThread { progress = done to total }
-                    }
+                    BackupEngine.restoreArchive(
+                        this@MainActivity, archive, target,
+                        onProgress = { done, total -> runOnUiThread { progress = done to total } },
+                        onDetailedProgress = { done, total, bytes, totalBytes, name ->
+                            runOnUiThread {
+                                progress = done to total
+                                progressDetail = if (totalBytes > 0L) "$name · ${bytes / (1024L * 1024L)} / ${totalBytes / (1024L * 1024L)} MB"
+                                    else "$name · ${bytes / (1024L * 1024L)} MB"
+                            }
+                        }
+                    )
                 }
                 LocalLogStore.record(this@MainActivity, "file_restore_succeeded", "files=${result.restoredFiles};bytes=${result.totalBytes};renamed=${result.renamedFiles}")
                 status = "恢复完成：${result.restoredFiles} 个文件，${result.totalBytes} 字节；自动改名 ${result.renamedFiles} 个。"
@@ -667,14 +686,23 @@ class MainActivity : ComponentActivity() {
         busy = true
         progress = 0 to selectedSources.size
         progressLabel = "文件备份"
+        progressDetail = ""
         status = "正在创建本地备份……"
         LocalLogStore.record(this, "file_backup_started", "selected_files=${selectedSources.size}")
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    BackupEngine.createArchive(this@MainActivity, target, selectedSources) { done, total ->
-                        runOnUiThread { progress = done to total }
-                    }
+                    BackupEngine.createArchive(
+                        this@MainActivity, target, selectedSources,
+                        onProgress = { done, total -> runOnUiThread { progress = done to total } },
+                        onDetailedProgress = { done, total, bytes, totalBytes, name ->
+                            runOnUiThread {
+                                progress = done to total
+                                progressDetail = if (totalBytes > 0L) "$name · ${bytes / (1024L * 1024L)} / ${totalBytes / (1024L * 1024L)} MB"
+                                    else "$name · ${bytes / (1024L * 1024L)} MB"
+                            }
+                        }
+                    )
                 }
                 LocalLogStore.record(this@MainActivity, "file_backup_succeeded", "files=${result.fileCount};bytes=${result.totalBytes}")
                 status = "备份完成：${result.archiveName}；${result.fileCount} 个文件，${result.totalBytes} 字节。"
@@ -696,6 +724,7 @@ private fun HomeScreen(
     busy: Boolean,
     progress: Pair<Int, Int>,
     progressLabel: String,
+    progressDetail: String,
     onChooseFolder: () -> Unit,
     onChooseFiles: (Array<String>) -> Unit,
     onBackup: () -> Unit,
@@ -753,6 +782,7 @@ private fun HomeScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text("${progress.first} / ${progress.second} 项", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (progressDetail.isNotBlank()) Text(progressDetail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                 }
             }
         }
