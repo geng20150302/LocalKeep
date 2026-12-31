@@ -323,7 +323,7 @@ class MainActivity : ComponentActivity() {
             status = "需要允许本存安装未知应用；请在系统设置中授权后，再点一次安装。"
             runCatching {
                 startActivity(
-                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${this@MainActivity.packageName}"))
                 )
             }.onFailure {
                 status = "无法打开未知应用安装权限设置，请在系统设置中为本存开启允许安装未知应用。"
