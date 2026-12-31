@@ -233,13 +233,16 @@ class MainActivity : ComponentActivity() {
         if (busy) return
         busy = true
         status = "正在导出联系人 vCard……"
+        LocalLogStore.record(this, "contacts_export_started")
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
                     ContactsBackupEngine.exportVCard(this@MainActivity, uri)
                 }
+                LocalLogStore.record(this@MainActivity, "contacts_export_succeeded", "contacts=${result.contacts};bytes=${result.bytes}")
                 status = "联系人导出完成：${result.contacts} 个联系人，${result.bytes} 字节。"
             } catch (error: Exception) {
+                LocalLogStore.record(this@MainActivity, "contacts_export_failed", error.message.orEmpty())
                 status = "联系人导出失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 busy = false
@@ -251,13 +254,16 @@ class MainActivity : ComponentActivity() {
         if (busy) return
         busy = true
         status = "正在读取并导入联系人 vCard……"
+        LocalLogStore.record(this, "contacts_import_started")
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
                     ContactsBackupEngine.importVCard(this@MainActivity, uri)
                 }
+                LocalLogStore.record(this@MainActivity, "contacts_import_finished", "imported=${result.imported};duplicates=${result.skippedDuplicates};failed=${result.failed}")
                 status = "联系人导入处理完成：新增 ${result.imported} 个，跳过重复项 ${result.skippedDuplicates} 个，失败 ${result.failed} 个。"
             } catch (error: Exception) {
+                LocalLogStore.record(this@MainActivity, "contacts_import_failed", error.message.orEmpty())
                 status = "联系人导入失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 busy = false
@@ -384,6 +390,7 @@ class MainActivity : ComponentActivity() {
         busy = true
         progress = 0 to preview.apkFiles
         status = "正在恢复并重新校验 APK 文件……"
+        LocalLogStore.record(this, "apk_restore_started", "apk_files=${preview.apkFiles}")
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
@@ -391,8 +398,10 @@ class MainActivity : ComponentActivity() {
                         runOnUiThread { progress = done to total }
                     }
                 }
+                LocalLogStore.record(this@MainActivity, "apk_restore_succeeded", "apps=${result.apps};apk_files=${result.apkFiles};bytes=${result.totalBytes}")
                 status = "APK 文件恢复完成：${result.apps} 个应用、${result.apkFiles} 个 APK、${result.totalBytes} 字节。请逐个核对后通过系统安装器安装；拆分 APK 必须作为同一应用的一组安装。"
             } catch (error: Exception) {
+                LocalLogStore.record(this@MainActivity, "apk_restore_failed", error.message.orEmpty())
                 status = "APK 恢复失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 busy = false
@@ -419,13 +428,16 @@ class MainActivity : ComponentActivity() {
         }
         busy = true
         status = "正在校验并提交 $packageName 的整组 APK……"
+        LocalLogStore.record(this, "apk_install_started", "package=$packageName")
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
                     AppInstallEngine.installApp(this@MainActivity, archive, packageName)
                 }
+                LocalLogStore.record(this@MainActivity, "apk_install_session_submitted", "package=$packageName")
                 status = "已将 $packageName 的 base APK 与 split APK 作为同一安装会话提交给 Android；请按系统提示确认。"
             } catch (error: Exception) {
+                LocalLogStore.record(this@MainActivity, "apk_install_submit_failed", error.message.orEmpty())
                 status = "提交安装失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 busy = false
@@ -443,6 +455,7 @@ class MainActivity : ComponentActivity() {
         busy = true
         progress = 0 to archivePreview.size
         status = "正在安全恢复；同名文件会自动改名……"
+        LocalLogStore.record(this, "file_restore_started", "files=${archivePreview.size}")
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
@@ -450,8 +463,10 @@ class MainActivity : ComponentActivity() {
                         runOnUiThread { progress = done to total }
                     }
                 }
+                LocalLogStore.record(this@MainActivity, "file_restore_succeeded", "files=${result.restoredFiles};bytes=${result.totalBytes};renamed=${result.renamedFiles}")
                 status = "恢复完成：${result.restoredFiles} 个文件，${result.totalBytes} 字节；自动改名 ${result.renamedFiles} 个。"
             } catch (error: Exception) {
+                LocalLogStore.record(this@MainActivity, "file_restore_failed", error.message.orEmpty())
                 status = "恢复失败：${error.message ?: error.javaClass.simpleName}。已尝试清理本次已创建的文件。"
             } finally {
                 busy = false
@@ -485,11 +500,13 @@ class MainActivity : ComponentActivity() {
         if (busy) return
         busy = true
         status = "正在校验备份文件……"
+        LocalLogStore.record(this, "file_archive_validation_started")
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
                     BackupEngine.verifyArchive(this@MainActivity, uri)
                 }
+                LocalLogStore.record(this@MainActivity, "file_archive_validation_finished", "valid=${result.valid};files=${result.checkedFiles};bytes=${result.totalBytes}")
                 status = if (result.valid) {
                     "校验通过：${result.checkedFiles} 个文件，${result.totalBytes} 字节，SHA-256 全部匹配。"
                 } else {
@@ -519,6 +536,7 @@ class MainActivity : ComponentActivity() {
         busy = true
         progress = 0 to selectedSources.size
         status = "正在创建本地备份……"
+        LocalLogStore.record(this, "file_backup_started", "selected_files=${selectedSources.size}")
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
@@ -526,8 +544,10 @@ class MainActivity : ComponentActivity() {
                         runOnUiThread { progress = done to total }
                     }
                 }
+                LocalLogStore.record(this@MainActivity, "file_backup_succeeded", "files=${result.fileCount};bytes=${result.totalBytes}")
                 status = "备份完成：${result.archiveName}；${result.fileCount} 个文件，${result.totalBytes} 字节。"
             } catch (error: Exception) {
+                LocalLogStore.record(this@MainActivity, "file_backup_failed", error.message.orEmpty())
                 status = "备份失败：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 busy = false
