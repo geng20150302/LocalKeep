@@ -155,6 +155,8 @@ object AppArchiveEngine {
                             created += output
                             val digest = MessageDigest.getInstance("SHA-256")
                             var size = 0L
+                            var lastProgressBytes = 0L
+                            var lastProgressNanos = System.nanoTime()
                             val expectedTotal = checked.totalBytes
                             context.contentResolver.openOutputStream(output.uri, "w")?.use { target ->
                                 val buffer = ByteArray(64 * 1024)
@@ -164,8 +166,14 @@ object AppArchiveEngine {
                                     target.write(buffer, 0, count)
                                     digest.update(buffer, 0, count)
                                     size = Math.addExact(size, count.toLong())
-                                    onDetailedProgress(restored, checked.apkFiles, bytesTotal + size,
-                                        expectedTotal, item.packageName, item.fileName)
+                                    val now = System.nanoTime()
+                                    if (size - lastProgressBytes >= 4L * 1024L * 1024L ||
+                                        now - lastProgressNanos >= 250_000_000L) {
+                                        onDetailedProgress(restored, checked.apkFiles, bytesTotal + size,
+                                            expectedTotal, item.packageName, item.fileName)
+                                        lastProgressBytes = size
+                                        lastProgressNanos = now
+                                    }
                                 }
                             } ?: error("无法写入 APK 文件：${item.fileName}")
                             require(size == item.size && digest.digest().toHex() == item.sha256) {
