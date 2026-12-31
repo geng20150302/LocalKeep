@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -483,6 +484,10 @@ private fun HomeScreen(
     onRestoreApks: () -> Unit,
     onInstallApkApp: (String) -> Unit
 ) {
+    var showAllApkInstallGroups by remember(apkPreview) { mutableStateOf(false) }
+    val apkGroups = remember(apkPreview) {
+        apkPreview?.items?.groupBy { it.packageName }?.entries?.toList().orEmpty()
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -536,8 +541,7 @@ private fun HomeScreen(
                         Text("${item.appLabel} · ${item.packageName} · ${item.fileName}", style = MaterialTheme.typography.bodySmall)
                     }
                     Text("按应用整组安装（需要系统确认）", style = MaterialTheme.typography.titleSmall)
-                    apkPreview.items.map { it.packageName }.distinct().forEach { packageName ->
-                        val appItems = apkPreview.items.filter { it.packageName == packageName }
+                    apkGroups.take(if (showAllApkInstallGroups) apkGroups.size else 20).forEach { (packageName, appItems) ->
                         val label = appItems.firstOrNull()?.appLabel ?: packageName
                         Button(
                             onClick = { onInstallApkApp(packageName) },
@@ -545,6 +549,15 @@ private fun HomeScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("安装 $label（${appItems.size} 个 APK）")
+                        }
+                    }
+                    if (apkGroups.size > 20) {
+                        Button(
+                            onClick = { showAllApkInstallGroups = !showAllApkInstallGroups },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (showAllApkInstallGroups) "收起应用列表" else "展开全部应用（共 ${apkGroups.size} 个）")
                         }
                     }
                     if (apkPreview.items.size > 6) Text("还有 ${apkPreview.items.size - 6} 个 APK 文件……", style = MaterialTheme.typography.bodySmall)
