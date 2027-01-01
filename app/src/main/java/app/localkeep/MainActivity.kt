@@ -898,15 +898,15 @@ private fun HomeScreen(
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("通话记录", style = MaterialTheme.typography.titleLarge)
-                    Text("功能开发中；后续将评估权限与系统角色限制。", style = MaterialTheme.typography.bodySmall)
-                    Text("尚未实现", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Android 将通话记录读取权限列为受限权限。普通侧载安装无法保证系统授予，因此当前版本不开放备份/恢复入口；不会要求你更改默认电话应用或使用 Root 绕过限制。", style = MaterialTheme.typography.bodySmall)
+                    Text("系统权限受限 · 暂不可用", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("短信", style = MaterialTheme.typography.titleLarge)
-                    Text("功能开发中；后续将评估默认短信应用角色及 Android 系统限制。", style = MaterialTheme.typography.bodySmall)
-                    Text("尚未实现", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Android 将短信读取权限列为受限权限，并对默认短信处理程序设有角色要求。当前版本不要求你把本存设为默认短信应用，也不会通过 Root、ADB 或隐藏接口绕过限制。", style = MaterialTheme.typography.bodySmall)
+                    Text("系统权限受限 · 暂不可用", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -1112,7 +1112,7 @@ private fun HomeScreen(
         if (busy) Text("处理进度：${progress.first} / ${progress.second}")
         Text(status, style = MaterialTheme.typography.bodyMedium)
         Text(
-            "当前已提供联系人 vCard、所选应用 APK、媒体及普通文件备份入口；通话记录和短信仍在开发中。所有恢复功能均需逐项真机验证。",
+            "当前已提供联系人 vCard、所选应用 APK、媒体及普通文件备份入口；通话记录和短信受 Android 受限权限及角色策略影响，当前安装方式暂不可用。所有恢复功能均需逐项真机验证。",
             style = MaterialTheme.typography.bodySmall
         )
         }
