@@ -33,7 +33,7 @@ object AppArchiveEngine {
     data class Preview(val apps: Int, val apkFiles: Int, val totalBytes: Long, val items: List<ApkItem>)
     data class RestoreResult(val apps: Int, val apkFiles: Int, val totalBytes: Long)
 
-    fun preview(context: Context, archive: Uri): Preview {
+    fun preview(context: Context, archive: Uri, checkCancelled: () -> Unit = {}): Preview {
         val resolver = context.contentResolver
         val payloads = linkedMapOf<String, Pair<Long, String>>()
         var manifest: ByteArray? = null
@@ -41,6 +41,7 @@ object AppArchiveEngine {
         resolver.openInputStream(archive)?.use { raw ->
             ZipInputStream(BufferedInputStream(raw)).use { zip ->
                 while (true) {
+                    checkCancelled()
                     val entry = zip.nextEntry ?: break
                     require(!entry.isDirectory) { "APK 备份不应包含目录条目" }
                     when (entry.name) {
@@ -56,6 +57,7 @@ object AppArchiveEngine {
                             var size = 0L
                             val buffer = ByteArray(64 * 1024)
                             while (true) {
+                                checkCancelled()
                                 val count = zip.read(buffer)
                                 if (count < 0) break
                                 size = Math.addExact(size, count.toLong())
@@ -130,7 +132,7 @@ object AppArchiveEngine {
         onDetailedProgress: (Int, Int, Long, Long, String, String) -> Unit = { done, total, _, _, _, _ -> onProgress(done, total) },
         checkCancelled: () -> Unit = {}
     ): RestoreResult {
-        val checked = preview(context, archive)
+        val checked = preview(context, archive, checkCancelled)
         val root = DocumentFile.fromTreeUri(context, destination) ?: error("无法访问恢复目录")
         require(root.canWrite()) { "恢复目录不可写" }
         val created = mutableListOf<DocumentFile>()
