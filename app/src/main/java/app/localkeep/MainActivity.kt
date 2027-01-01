@@ -491,7 +491,7 @@ class MainActivity : ComponentActivity() {
                 val result = withContext(Dispatchers.IO) {
                     val workerContext = kotlinx.coroutines.currentCoroutineContext()
                     AppArchiveEngine.preview(this@MainActivity, uri) {
-                        if (!workerContext.isActive) {
+                        if (workerContext[kotlinx.coroutines.Job]?.isActive == false) {
                             throw kotlinx.coroutines.CancellationException("APK validation cancelled")
                         }
                     }
