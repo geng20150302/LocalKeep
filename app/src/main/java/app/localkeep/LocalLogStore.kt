@@ -27,11 +27,8 @@ object LocalLogStore {
                 file.writeBytes(keep)
             }
             val timestamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US).format(Date())
-            val safeEvent = event.replace(Regex("[\\r\\n\\t]"), " ").take(80)
-            val safeDetail = detail
-                .replace(Regex("content://[^\\s]+"), "[content-uri]")
-                .replace(Regex("[\\r\\n\\t]"), " ")
-                .take(600)
+            val safeEvent = sanitizeField(event).take(80)
+            val safeDetail = sanitizeField(detail).take(600)
             file.appendText("$timestamp\t$safeEvent\t$safeDetail\n", Charsets.UTF_8)
         }
     }
@@ -52,7 +49,19 @@ object LocalLogStore {
             appendLine("Scope: LocalKeep app events only; no system logcat, contacts, file contents, or backup archives.")
             appendLine("--- events ---")
             val file = logFile(context)
-            if (file.exists()) append(file.readText(Charsets.UTF_8))
+            if (file.exists()) {
+                // Sanitize older entries too: logs created before this update may contain raw errors.
+                file.readLines(Charsets.UTF_8).forEach { line ->
+                    val fields = line.split('\t', limit = 3)
+                    if (fields.size == 3) {
+                        append(fields[0]).append('\t')
+                            .append(sanitizeField(fields[1])).append('\t')
+                            .append(sanitizeField(fields[2])).appendLine()
+                    } else {
+                        appendLine(sanitizeField(line))
+                    }
+                }
+            }
         }
     }
 
@@ -65,6 +74,19 @@ object LocalLogStore {
     fun clear(context: Context) {
         runCatching { logFile(context).delete() }
     }
+
+    /**
+     * Error messages can contain user identifiers, filesystem paths, or request credentials.
+     * Keep diagnostic structure while removing common secrets before local storage and upload.
+     */
+    private fun sanitizeField(value: String): String = value
+        .replace(Regex("(?i)(authorization\\s*[:=]\\s*(?:bearer\\s+)?)[^\\s,;]+"), "$1[redacted]")
+        .replace(Regex("(?i)((?:bearer|access[_-]?token|refresh[_-]?token|api[_-]?key|password|passwd|secret)\\s*[:=]\\s*)[^\\s,;]+"), "$1[redacted]")
+        .replace(Regex("(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b"), "[email]")
+        .replace(Regex("(?<!\\w)(?:\\+?\\d[\\d\\s().-]{7,}\\d)(?!\\w)"), "[number]")
+        .replace(Regex("(?i)(?:/data/(?:user|data|app)/|/storage/emulated/|/sdcard/|/mnt/|/home/)[^\\s,;]+"), "[path]")
+        .replace(Regex("content://[^\\s]+"), "[content-uri]")
+        .replace(Regex("[\\r\\n\\t]"), " ")
 
     private fun logFile(context: Context): File =
         File(context.applicationContext.filesDir, FILE_NAME)
