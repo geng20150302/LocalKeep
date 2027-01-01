@@ -502,6 +502,7 @@ class MainActivity : ComponentActivity() {
                     "apps=${result.apps};apk_files=${result.apkFiles};bytes=${result.totalBytes}")
                 status = "APK 备份校验通过：${result.apps} 个应用、${result.apkFiles} 个 APK、${result.totalBytes} 字节。"
             } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
                 apkArchive = null
                 apkPreview = null
                 LocalLogStore.record(this@MainActivity, "apk_archive_validation_failed", error.message.orEmpty())
