@@ -118,6 +118,22 @@ object ContactsBackupEngine {
                     }
                     ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE ->
                         if (value.isNotBlank()) lines += "NOTE:${escape(value)}"
+                    ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE -> {
+                        val groupId = cursor.getLong(d1)
+                        val groupCursor = resolver.query(
+                            ContactsContract.Groups.CONTENT_URI,
+                            arrayOf(ContactsContract.Groups.TITLE),
+                            ContactsContract.Groups._ID + "=?",
+                            arrayOf(groupId.toString()),
+                            null
+                        )
+                        groupCursor?.use { groups ->
+                            if (groups.moveToFirst()) {
+                                val title = groups.getString(0).orEmpty()
+                                if (title.isNotBlank()) lines += "CATEGORIES:${escape(title)}"
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -189,7 +205,12 @@ object ContactsBackupEngine {
             if (keys.any { it in known }) {
                 skipped++
             } else {
-                val operations = buildOperations(card)
+                // Resolve/create device-local groups before adding membership rows.
+                // vCard group names are portable labels; account-specific cloud groups are not copied.
+                val groupIds = card.groups.distinct().mapNotNull { title ->
+                    findOrCreateLocalGroup(resolver, title)
+                }
+                val operations = buildOperations(card, groupIds)
                 if (operations.size <= 1) {
                     skipped++
                 } else {
@@ -226,7 +247,8 @@ object ContactsBackupEngine {
         var phoneticGiven: String = "",
         var phoneticMiddle: String = "",
         val imAccounts: MutableList<Pair<String, String>> = mutableListOf(),
-        var note: String = ""
+        var note: String = "",
+        val groups: MutableList<String> = mutableListOf()
     )
 
     private fun parseCards(text: String): List<VCard> {
@@ -296,6 +318,9 @@ object ContactsBackupEngine {
                             if (value.isNotBlank()) current!!.imAccounts += (protocol to value)
                         }
                         "NOTE" -> current!!.note = value
+                        "CATEGORIES" -> splitEscaped(rawValue, ',').map(::unescape)
+                            .map(String::trim).filter(String::isNotBlank)
+                            .forEach { title -> if (title !in current!!.groups) current!!.groups += title }
                     }
                 }
             }
@@ -305,7 +330,10 @@ object ContactsBackupEngine {
         return cards
     }
 
-    private fun buildOperations(card: VCard): ArrayList<ContentProviderOperation> {
+    private fun buildOperations(
+        card: VCard,
+        groupIds: List<Long>
+    ): ArrayList<ContentProviderOperation> {
         val ops = arrayListOf<ContentProviderOperation>()
         val rawIndex = ops.size
         ops += ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
@@ -359,7 +387,43 @@ object ContactsBackupEngine {
         }
         if (card.note.isNotBlank()) add(ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE,
             mapOf(ContactsContract.CommonDataKinds.Note.NOTE to card.note))
+        groupIds.distinct().forEach { groupId ->
+            add(ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE, mapOf(
+                ContactsContract.CommonDataKinds.GroupMembership.GROUP_ROW_ID to groupId
+            ))
+        }
         return ops
+    }
+
+    /**
+     * Imported groups are created as local device groups. Existing cloud/account groups are
+     * deliberately left untouched because their ownership and sync semantics are provider-specific.
+     */
+    private fun findOrCreateLocalGroup(resolver: ContentResolver, title: String): Long? {
+        val normalized = title.trim()
+        if (normalized.isBlank()) return null
+        resolver.query(
+            ContactsContract.Groups.CONTENT_URI,
+            arrayOf(ContactsContract.Groups._ID),
+            ContactsContract.Groups.TITLE + "=? AND " +
+                ContactsContract.Groups.ACCOUNT_NAME + " IS NULL AND " +
+                ContactsContract.Groups.ACCOUNT_TYPE + " IS NULL",
+            arrayOf(normalized),
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) return cursor.getLong(0)
+        } ?: error("无法读取联系人群组")
+        val values = android.content.ContentValues().apply {
+            put(ContactsContract.Groups.TITLE, normalized)
+            putNull(ContactsContract.Groups.ACCOUNT_NAME)
+            putNull(ContactsContract.Groups.ACCOUNT_TYPE)
+            put(ContactsContract.Groups.GROUP_VISIBLE, 1)
+            put(ContactsContract.Groups.SHOULD_SYNC, 0)
+        }
+        val uri = resolver.insert(ContactsContract.Groups.CONTENT_URI, values)
+            ?: error("无法创建本地联系人群组：$normalized")
+        return uri.lastPathSegment?.toLongOrNull()
+            ?: error("联系人群组创建后无法读取编号")
     }
 
     private fun imProtocolToName(protocol: Int): String = when (protocol) {
