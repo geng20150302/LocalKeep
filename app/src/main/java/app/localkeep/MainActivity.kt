@@ -892,7 +892,7 @@ private fun HomeScreen(
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("联系人", style = MaterialTheme.typography.titleLarge)
-                    Text("导出 vCard（姓名、电话、邮箱、组织和备注）；导入时按电话号码或邮箱做基础去重。联系人照片、群组、账户信息及厂商专有字段不在当前支持范围。导入功能尚待真机恢复测试。", style = MaterialTheme.typography.bodySmall)
+                    Text("导出 vCard（姓名、拼音、电话及类型、邮箱及类型、公司、职位、昵称、网址、社交账号、备注和本地群组）；导入时按电话号码或邮箱做基础去重，并尝试恢复本地群组成员关系。联系人照片、云账户群组、铃声、通话背景、默认拨号卡及厂商专有字段不保证跨设备恢复。导入功能尚待真机恢复测试。", style = MaterialTheme.typography.bodySmall)
                     Button(onClick = onExportContacts, enabled = !busy) { Text("导出联系人 .vcf") }
                     Button(onClick = onImportContacts, enabled = !busy) { Text("导入联系人 .vcf") }
                     if (progressLabel.startsWith("联系人")) {
