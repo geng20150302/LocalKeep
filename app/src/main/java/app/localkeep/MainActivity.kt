@@ -489,7 +489,12 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    AppArchiveEngine.preview(this@MainActivity, uri)
+                    val workerContext = kotlinx.coroutines.currentCoroutineContext()
+                    AppArchiveEngine.preview(this@MainActivity, uri) {
+                        if (!workerContext.isActive) {
+                            throw kotlinx.coroutines.CancellationException("APK validation cancelled")
+                        }
+                    }
                 }
                 apkArchive = uri
                 apkPreview = result
