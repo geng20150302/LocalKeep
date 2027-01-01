@@ -83,7 +83,7 @@ object LocalLogStore {
         .replace(Regex("(?i)(authorization\\s*[:=]\\s*(?:bearer\\s+)?)[^\\s,;]+"), "$1[redacted]")
         .replace(Regex("(?i)((?:bearer|access[_-]?token|refresh[_-]?token|api[_-]?key|password|passwd|secret)\\s*[:=]\\s*)[^\\s,;]+"), "$1[redacted]")
         .replace(Regex("(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b"), "[email]")
-        .replace(Regex("(?<!\\w)(?:\\+?\\d[\\d\\s().-]{7,}\\d)(?!\\w)"), "[number]")
+        .replace(Regex("(?<!\\w)(?:\\+\\d[\\d\\s().-]{6,}\\d|\\d{3}[ -]\\d{3}[ -]\\d{4})(?!\\w)"), "[number]")
         .replace(Regex("(?i)(?:/data/(?:user|data|app)/|/storage/emulated/|/sdcard/|/mnt/|/home/)[^\\s,;]+"), "[path]")
         .replace(Regex("content://[^\\s]+"), "[content-uri]")
         .replace(Regex("[\\r\\n\\t]"), " ")
