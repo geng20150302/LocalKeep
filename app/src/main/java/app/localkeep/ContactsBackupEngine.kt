@@ -119,18 +119,22 @@ object ContactsBackupEngine {
                     ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE ->
                         if (value.isNotBlank()) lines += "NOTE:${escape(value)}"
                     ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE -> {
-                        val groupId = cursor.getLong(d1)
-                        val groupCursor = resolver.query(
-                            ContactsContract.Groups.CONTENT_URI,
-                            arrayOf(ContactsContract.Groups.TITLE),
-                            ContactsContract.Groups._ID + "=?",
-                            arrayOf(groupId.toString()),
-                            null
-                        )
-                        groupCursor?.use { groups ->
-                            if (groups.moveToFirst()) {
-                                val title = groups.getString(0).orEmpty()
-                                if (title.isNotBlank()) lines += "CATEGORIES:${escape(title)}"
+                        if (!cursor.isNull(d1)) {
+                            val groupId = cursor.getLong(d1)
+                            val groupCursor = resolver.query(
+                                ContactsContract.Groups.CONTENT_URI,
+                                arrayOf(ContactsContract.Groups.TITLE),
+                                ContactsContract.Groups._ID + "=?",
+                                arrayOf(groupId.toString()),
+                                null
+                            ) ?: error("无法读取联系人群组名称")
+                            groupCursor.use { groups ->
+                                if (groups.moveToFirst()) {
+                                    val title = groups.getString(0).orEmpty()
+                                    if (title.isNotBlank()) lines += "CATEGORIES:${escape(title)}"
+                                } else {
+                                    error("联系人群组不存在，无法完整导出")
+                                }
                             }
                         }
                     }
