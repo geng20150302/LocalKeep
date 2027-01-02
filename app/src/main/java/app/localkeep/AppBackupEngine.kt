@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.os.Build
 import java.io.File
 import java.io.FileInputStream
@@ -82,11 +84,25 @@ object AppBackupEngine {
         require(apps.size == selectedPackageNames.size) { "部分所选应用已不可见或已卸载，请刷新应用列表后重试" }
 
         val resolver = context.contentResolver
+        val requestedName = resolver.query(
+            destination, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }?.takeIf { it.isNotBlank() } ?: error("无法读取目标 APK 文件名")
+
+        // Rename the selected, final-looking document before writing. A process death
+        // must not leave a truncated ZIP that looks like a completed backup.
+        // Providers without rename support are rejected rather than using an unsafe fallback.
+        val temporaryName = ".$requestedName.localkeep-${java.util.UUID.randomUUID()}.partial"
+        var temporaryUri: Uri? = null
         var apkCount = 0
         var totalBytes = 0L
         val manifest = StringBuilder("LocalKeep-App-Manifest\t1\n")
         try {
-            val raw = resolver.openOutputStream(destination, "w") ?: error("无法创建 APK 备份文件")
+            temporaryUri = DocumentsContract.renameDocument(resolver, destination, temporaryName)
+                ?: error("当前文件提供方不支持安全的临时文件改名；请更换支持重命名的保存位置")
+            val raw = resolver.openOutputStream(temporaryUri, "w")
+                ?: error("无法创建 APK 临时备份文件")
             ZipOutputStream(raw.buffered()).use { zip ->
                 // APK payloads are already compressed ZIP data; favor throughput over recompression CPU.
                 zip.setLevel(Deflater.BEST_SPEED)
@@ -146,12 +162,18 @@ object AppBackupEngine {
                 checkCancelled()
             }
             checkCancelled()
+            val completedUri = temporaryUri ?: error("APK 临时备份文件丢失")
+            DocumentsContract.renameDocument(resolver, completedUri, requestedName)
+                ?: error("APK 数据已写入，但文件提供方无法发布正式备份文件；临时文件将被清理")
+            temporaryUri = null
             return Result(apps.size, apkCount, totalBytes)
         } catch (failure: Exception) {
-            runCatching { android.provider.DocumentsContract.deleteDocument(resolver, destination) }
-            runCatching { resolver.delete(destination, null, null) }
+            temporaryUri?.let { partial ->
+                runCatching { DocumentsContract.deleteDocument(resolver, partial) }
+                runCatching { resolver.delete(partial, null, null) }
+            }
             if (failure is CancellationException) throw failure
-            throw IllegalStateException("APK 备份失败；已尝试清理不完整文件：${failure.message ?: failure.javaClass.simpleName}", failure)
+            throw IllegalStateException("APK 备份失败；已尝试清理不完整临时文件：${failure.message ?: failure.javaClass.simpleName}", failure)
         }
     }
 
