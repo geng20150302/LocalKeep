@@ -209,12 +209,10 @@ object ContactsBackupEngine {
             if (keys.any { it in known }) {
                 skipped++
             } else {
-                // Resolve/create device-local groups before adding membership rows.
-                // vCard group names are portable labels; account-specific cloud groups are not copied.
-                val groupIds = card.groups.distinct().mapNotNull { title ->
-                    findOrCreateLocalGroup(resolver, title)
-                }
-                val operations = buildOperations(card, groupIds)
+                // Create any missing local groups in the same provider batch as the
+                // contact and membership rows. A failed contact insert must not leave
+                // an orphaned empty group behind.
+                val operations = buildOperations(resolver, card)
                 if (operations.size <= 1) {
                     skipped++
                 } else {
@@ -335,10 +333,56 @@ object ContactsBackupEngine {
     }
 
     private fun buildOperations(
-        card: VCard,
-        groupIds: List<Long>
+        resolver: ContentResolver,
+        card: VCard
     ): ArrayList<ContentProviderOperation> {
         val ops = arrayListOf<ContentProviderOperation>()
+
+        // Resolve existing local groups first. Missing groups are inserted into this same
+        // batch and referenced by operation index, making group + contact creation atomic.
+        data class GroupRef(val id: Long? = null, val backReference: Int? = null)
+        val groupRefs = card.groups.distinct().mapNotNull { title ->
+            val normalized = title.trim()
+            if (normalized.isBlank()) return@mapNotNull null
+            val existingId = resolver.query(
+                ContactsContract.Groups.CONTENT_URI,
+                arrayOf(ContactsContract.Groups._ID),
+                ContactsContract.Groups.TITLE + "=? AND " +
+                    ContactsContract.Groups.ACCOUNT_NAME + " IS NULL AND " +
+                    ContactsContract.Groups.ACCOUNT_TYPE + " IS NULL",
+                arrayOf(normalized),
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else null
+            } ?: run {
+                // A null cursor is a provider failure, not evidence that the group is absent.
+                val cursor = resolver.query(
+                    ContactsContract.Groups.CONTENT_URI,
+                    arrayOf(ContactsContract.Groups._ID),
+                    ContactsContract.Groups.TITLE + "=? AND " +
+                        ContactsContract.Groups.ACCOUNT_NAME + " IS NULL AND " +
+                        ContactsContract.Groups.ACCOUNT_TYPE + " IS NULL",
+                    arrayOf(normalized),
+                    null
+                ) ?: error("无法读取联系人群组")
+                cursor.close()
+                null
+            }
+            if (existingId != null) {
+                GroupRef(id = existingId)
+            } else {
+                val index = ops.size
+                ops += ContentProviderOperation.newInsert(ContactsContract.Groups.CONTENT_URI)
+                    .withValue(ContactsContract.Groups.TITLE, normalized)
+                    .withValue(ContactsContract.Groups.ACCOUNT_NAME, null)
+                    .withValue(ContactsContract.Groups.ACCOUNT_TYPE, null)
+                    .withValue(ContactsContract.Groups.GROUP_VISIBLE, 1)
+                    .withValue(ContactsContract.Groups.SHOULD_SYNC, 0)
+                    .build()
+                GroupRef(backReference = index)
+            }
+        }
+
         val rawIndex = ops.size
         ops += ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
             .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
@@ -391,43 +435,21 @@ object ContactsBackupEngine {
         }
         if (card.note.isNotBlank()) add(ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE,
             mapOf(ContactsContract.CommonDataKinds.Note.NOTE to card.note))
-        groupIds.distinct().forEach { groupId ->
-            add(ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE, mapOf(
-                ContactsContract.CommonDataKinds.GroupMembership.GROUP_ROW_ID to groupId
-            ))
+        groupRefs.forEach { group ->
+            val builder = ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
+                .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE)
+            if (group.id != null) {
+                builder.withValue(ContactsContract.CommonDataKinds.GroupMembership.GROUP_ROW_ID, group.id)
+            } else {
+                builder.withValueBackReference(
+                    ContactsContract.CommonDataKinds.GroupMembership.GROUP_ROW_ID,
+                    group.backReference ?: error("联系人群组引用无效")
+                )
+            }
+            ops += builder.build()
         }
         return ops
-    }
-
-    /**
-     * Imported groups are created as local device groups. Existing cloud/account groups are
-     * deliberately left untouched because their ownership and sync semantics are provider-specific.
-     */
-    private fun findOrCreateLocalGroup(resolver: ContentResolver, title: String): Long? {
-        val normalized = title.trim()
-        if (normalized.isBlank()) return null
-        resolver.query(
-            ContactsContract.Groups.CONTENT_URI,
-            arrayOf(ContactsContract.Groups._ID),
-            ContactsContract.Groups.TITLE + "=? AND " +
-                ContactsContract.Groups.ACCOUNT_NAME + " IS NULL AND " +
-                ContactsContract.Groups.ACCOUNT_TYPE + " IS NULL",
-            arrayOf(normalized),
-            null
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) return cursor.getLong(0)
-        } ?: error("无法读取联系人群组")
-        val values = android.content.ContentValues().apply {
-            put(ContactsContract.Groups.TITLE, normalized)
-            putNull(ContactsContract.Groups.ACCOUNT_NAME)
-            putNull(ContactsContract.Groups.ACCOUNT_TYPE)
-            put(ContactsContract.Groups.GROUP_VISIBLE, 1)
-            put(ContactsContract.Groups.SHOULD_SYNC, 0)
-        }
-        val uri = resolver.insert(ContactsContract.Groups.CONTENT_URI, values)
-            ?: error("无法创建本地联系人群组：$normalized")
-        return uri.lastPathSegment?.toLongOrNull()
-            ?: error("联系人群组创建后无法读取编号")
     }
 
     private fun imProtocolToName(protocol: Int): String = when (protocol) {
