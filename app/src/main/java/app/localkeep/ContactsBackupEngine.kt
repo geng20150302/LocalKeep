@@ -344,7 +344,7 @@ object ContactsBackupEngine {
         val groupRefs = card.groups.distinct().mapNotNull { title ->
             val normalized = title.trim()
             if (normalized.isBlank()) return@mapNotNull null
-            val existingId = resolver.query(
+            val groupCursor = resolver.query(
                 ContactsContract.Groups.CONTENT_URI,
                 arrayOf(ContactsContract.Groups._ID),
                 ContactsContract.Groups.TITLE + "=? AND " +
@@ -352,21 +352,9 @@ object ContactsBackupEngine {
                     ContactsContract.Groups.ACCOUNT_TYPE + " IS NULL",
                 arrayOf(normalized),
                 null
-            )?.use { cursor ->
+            ) ?: error("无法读取联系人群组")
+            val existingId = groupCursor.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getLong(0) else null
-            } ?: run {
-                // A null cursor is a provider failure, not evidence that the group is absent.
-                val cursor = resolver.query(
-                    ContactsContract.Groups.CONTENT_URI,
-                    arrayOf(ContactsContract.Groups._ID),
-                    ContactsContract.Groups.TITLE + "=? AND " +
-                        ContactsContract.Groups.ACCOUNT_NAME + " IS NULL AND " +
-                        ContactsContract.Groups.ACCOUNT_TYPE + " IS NULL",
-                    arrayOf(normalized),
-                    null
-                ) ?: error("无法读取联系人群组")
-                cursor.close()
-                null
             }
             if (existingId != null) {
                 GroupRef(id = existingId)
