@@ -99,9 +99,10 @@ object AppBackupEngine {
         var totalBytes = 0L
         val manifest = StringBuilder("LocalKeep-App-Manifest\t1\n")
         try {
-            temporaryUri = DocumentsContract.renameDocument(resolver, destination, temporaryName)
+            val partialUri = DocumentsContract.renameDocument(resolver, destination, temporaryName)
                 ?: error("当前文件提供方不支持安全的临时文件改名；请更换支持重命名的保存位置")
-            val raw = resolver.openOutputStream(temporaryUri, "w")
+            temporaryUri = partialUri
+            val raw = resolver.openOutputStream(partialUri, "w")
                 ?: error("无法创建 APK 临时备份文件")
             ZipOutputStream(raw.buffered()).use { zip ->
                 // APK payloads are already compressed ZIP data; favor throughput over recompression CPU.
